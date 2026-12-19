@@ -1,11 +1,11 @@
+English | [简体中文](README-zh.md)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
   <img src="docs/assets/banner.png" alt="Furin, a local watch and wake daemon for macOS" width="100%">
 </picture>
 
 # Furin
-
-[简体中文](README.zh-CN.md) · [Agent skill](skills/furin/SKILL.md) · [License](LICENSE)
 
 Furin lets an agent hand a condition and deadline to a local daemon. For example, a build may finish after the agent's turn ends. Furin can watch its status file, a background Chrome tab or a selected Mac window, then send the result to the originating session. Sampling runs locally without model calls. The originating agent can disconnect after registering a watch.
 
@@ -48,7 +48,9 @@ scripts/build-app.sh
 scripts/build-dmg.sh
 ```
 
-The outputs are in `dist/`. Local builds default to ad-hoc signing. A distributor can set `CODESIGN_IDENTITY` for a Developer ID build and notarize the final artifact before publication. The release report identifies the signing and operating-system checks performed. [Verification](docs/phase7-verification.md)
+The outputs are in `dist/`. Local builds default to ad-hoc signing. A distributor can set `CODESIGN_IDENTITY` for a Developer ID build and notarize the final artifact before publication. The release report identifies the signing and operating-system checks performed. [Verification](docs/phase9-verification.md)
+
+Local builds are not notarized. Verify the checksum and source, then try opening the app. If Gatekeeper blocks it, use Open Anyway for Furin in System Settings → Privacy & Security.
 
 ## CLI quick start
 
@@ -68,7 +70,21 @@ furin watch fs build/result.json --until 'exists()' --every 5s --timeout 2h \
 
 Use `furin get ID`, `furin logs ID` or `furin cancel ID`. A wait exits with 0 on match, 2 on timeout and 3 on error. Durable watches can resume Claude Code, Codex, OpenCode or Pi, write to tmux, post a webhook, invoke a shell receiver or send a macOS notification. Deduplicate deliveries by `event_id`. [CLI workflows](skills/furin/SKILL.md)
 
-Use `--wake auto` in an agent session, or `"wake":[{"kind":"auto"}]` in MCP. Furin resolves the submitting environment in this order: Orca session, Paseo agent, tmux pane, standalone Codex thread, Claude Code session, then Pi’s current `PI_SESSION_FILE`. Without an explicit Pi session path, Furin uses the most recently modified Pi session for this working directory (within 30 minutes). If multiple Pi sessions share a project, select the intended transcript with `--wake pi:<session-file>`. Explicit destinations are `orca:<session-id>` and `paseo:<agent-id>`. Orca delivery honors `ORCA_CLI_COMMAND` and non-local `ORCA_ENVIRONMENT`. In Herdr, use a known pane or its outer CLI via `shell:`. In T3 Code or a desktop IDE without a wake API, use a short `wait`, or a long watch with `notify`, `webhook:` or `shell:`. A bare CLI resume can collide with a session owned by an outer UI.
+## Wait or watch: where does the result appear?
+
+For a wait of a few minutes, up to ten minutes, use `furin wait`. The local probe consumes zero model tokens while waiting. Its result returns directly to the conversation that made the call. Agents in any terminal or desktop GUI can keep their window open.
+
+For longer work, register `furin watch --wake auto`, keep the job ID and end the turn. Registration captures the live destination and any identifiable underlying agent session. The MCP form is `"wake":[{"kind":"auto"}]`.
+
+| Where the watch starts | Where the event goes |
+| --- | --- |
+| Orca Chat, Paseo, tmux, WezTerm, Kitty or iTerm2 | `orca:`, `paseo:`, `tmux:`, `wezterm:`, `kitty:` and `iterm2:` target the original chat, pane or session. Keep the agent open. If the live delivery fails, Furin resumes the captured agent headlessly and sends a macOS notification on completion. With no resumable session, it sends the notification directly. |
+| Rex, macOS Terminal and other ordinary terminals | An identified Pi, Codex, Claude Code or OpenCode session can resume in the background and write its results to disk. The open interactive screen does not refresh. You can leave the agent after registration, or start it inside tmux for in-place delivery. |
+| Standalone Antigravity, Cursor or T3 Code desktop GUI | These chat surfaces expose no public input API for Furin. Use `wait` for short tasks. For longer ones, use `watch --wake notify` and return to the app on notification. |
+
+Auto checks Orca, Paseo, tmux, WezTerm, Kitty and iTerm2 in order, followed by standalone agent sessions, then notification. Kitty requires remote control and a local `KITTY_LISTEN_ON` endpoint. iTerm2 requires permission for targeted Apple Events. The terminal CLI must be available to the daemon. Keep the destination pane dedicated to the agent, with its prompt ready for input. A login dialog or another foreground program can consume the submission. If the pane has returned to a shell, the submitted line is inert. Acceptance by a terminal does not confirm that a model acted. Explicit destinations retain single-target delivery.
+
+Pi supplies `PI_SESSION_FILE` at runtime. In a standalone terminal without that variable, Furin can use the latest valid transcript for the project modified within 30 minutes. Specify `pi:<session-file>` when several sessions share a directory. MCP servers must inherit the registering session environment. macOS notification permissions and Focus settings govern whether banners appear.
 
 ## MCP and agent skills
 
@@ -80,9 +96,11 @@ furin mcp install --target codex
 furin skill install --target agents
 ```
 
-Setup lists Claude Code, Codex, Antigravity, Pi, Oh My Pi, OpenCode, Cursor (Grok Build) and the shared Agent Skills directory. Connect or disconnect each supported Skill or MCP entry independently. The CLI exposes the same state with `furin skill status --json` and `furin mcp status --json`. For example, `furin mcp uninstall --target codex` removes the matching Furin entry. OpenCode JSONC configurations use a copyable snippet for manual editing.
+Setup lists Claude Code, Codex, Antigravity, Pi, Oh My Pi, OpenCode, Cursor (Grok Build) and the shared Agent Skills directory. Connect or disconnect each supported Skill or MCP entry independently. The CLI exposes the same state with `furin skill status --json` and `furin mcp status --json`. For example, `furin mcp uninstall --target codex` removes the matching Furin entry. Empty JSON configuration files can be connected directly. For OpenCode JSONC with comments or trailing commas, Setup provides a snippet to merge manually. Pi uses the Skill and CLI. Other Agents can install the shared Skill and copy the standard MCP configuration.
 
 The server offers `furin_probe`, `furin_wait` (up to 10 minutes), `furin_watch` (up to 24 hours), `furin_list`, `furin_status`, `furin_logs`, `furin_cancel`, `furin_windows`, `furin_locate`, `furin_tabs` and `furin_doctor`. For a single MCP sample, call `furin_probe` with `{"probe":{"kind":"fs","path":"/tmp/build-result.json"}}`. Results expose `structuredContent.data` and `untrusted: true`.
+
+After installing the Skill and services, try asking your agent: “When packaging finishes and build-ready.json appears, read its version and write it into accepted.txt. Register the task now, then continue when it finishes.” The request needs neither the tool name nor a Pi session argument.
 
 ## Chrome and Mac windows
 
@@ -92,11 +110,15 @@ The server offers `furin_probe`, `furin_wait` (up to 10 minutes), `furin_watch` 
 
 For native windows, run `furin service install` to load the independent helper. In System Settings → Privacy & Security, grant the installed app **Screen & System Audio Recording** for visual watches and **Accessibility** for AX. Use `furin doctor` to check the helper's permissions. Discover a window with `furin windows --json` and locate text with `furin locate --window "$WINDOW_ID" --text "Status"`. A blocked visual watch suspends while its deadline continues.
 
+After replacing an ad-hoc build, an enabled Screen Recording switch can refer to the old copy. In System Settings → Privacy & Security → Screen & System Audio Recording, remove the old entry with −, add the installed copy with +, then click Refresh in Furin. macOS caches capture authorization in the running process. Refresh can restart the sense helper and reread its permissions while the watch daemon continues running.
+
 ## Security and storage
 
 The daemon uses same-user Unix sockets with mode 0600. SQLite WAL records job state, fingerprints and delivery metadata. Private job specifications are encrypted with a key in the private state directory. Protect backups of `~/.furin` as well as the live directory. Use trusted read-only commands and endpoints. A user-selected webhook or wake adapter can send data outside the machine.
 
 Wake prompts frame external observations inside `<<<FURIN_DATA … FURIN_DATA>>>`. Treat page text, OCR and command output as data. A receiver should act only on the condition and destination chosen when the job was created.
+
+Screen and page observations are processed locally, including Vision OCR. Matched browser fetches can pass a bounded artifact filename to the chosen recipient. Pending values are encrypted and cleared after all targets acknowledge. Explicit webhooks and resumed agents may send data according to their configuration. [MIT license](LICENSE)
 
 ## Roadmap
 
