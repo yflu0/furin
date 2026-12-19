@@ -1,6 +1,8 @@
 ---
 name: furin
-description: Select a read-only local probe, wait for a condition, or create a durable watch that wakes the originating session.
+description: >-
+  Use when waiting for builds, CI, packaging, downloads, deployments, local files, logged-in web pages or desktop windows to finish before continuing.
+  等打包、构建、流水线、下载、部署、网页状态、本地文件或桌面窗口完成后再继续时使用。用 Furin 挂起监听并唤醒原会话，等待期间零 Token，避免 sleep 循环轮询。
 ---
 
 # Furin
@@ -12,7 +14,7 @@ Choose in this order. Start with Tier 1 when an API, exit code, file or process 
 1. Choose the signal closest to the source. Use a read-only GET or query POST, the exit code or stdout of a trusted read-only command, a file's presence or contents, or process liveness. Use `--header-env 'Authorization=VARIABLE'` to supply a request header from the submitting process.
 2. Validate a single observation with `furin probe`. Read `matched` in the JSON result. A single observation can establish a baseline for inspection. Use a wait or watch to evaluate changes across samples.
 3. Use `furin wait` for a bounded inline result. The exit status is 0 on match, 2 on timeout and 3 on error. For instance, `furin wait fs build/result.json --until 'exists()' --every 2s --timeout 5m --json` returns the terminal job and its event.
-4. Use `furin watch` to free the agent session immediately. Set an explicit deadline and route the result to the intended session. For example, `furin watch cmd --until 'exit == 0' --every 30s --timeout 1h --wake "claude:$SESSION_ID" --cwd "$PWD" -- /usr/bin/test -f build/result.json`. Retain the returned job ID.
+4. Use `furin watch` to free the agent session immediately. Register with `--wake auto` first from the originating session, including Pi. The CLI reads the current session identity. Inspect session files manually only if registration cannot identify a destination. Set an explicit deadline and return after registration. For example, `furin watch cmd --until 'exit == 0' --every 30s --timeout 1h --wake auto --cwd "$PWD" -- /usr/bin/test -f build/result.json`. Retain the returned job ID.
 5. Inspect `furin get <id>` for state and `furin logs <id>` for observations, events and delivery attempts. Use `furin cancel <id>` when the result is no longer needed. Deliveries are at least once. Deduplicate on `event_id` before taking an action.
 
 | Signal | Condition examples |
@@ -60,7 +62,7 @@ furin wait browser --cdp auto --url-match '/build$' --fetch /state \
 
 ## Returning to the originating session
 
-For a watch submitted inside an orchestrator, use `--wake auto` or its native destination. Auto resolves the submitting process environment immediately, in order: `ORCA_AGENT_SESSION_ID`, `PASEO_AGENT_ID`, `TMUX_PANE`, then a standalone `CODEX_THREAD_ID`. The MCP equivalent is `"wake":[{"kind":"auto"}]`. An MCP server must inherit the owning session environment. If resolution fails, select an explicit destination.
+For a watch submitted inside an orchestrator, use `--wake auto` or its native destination. Auto resolves the submitting process environment immediately, in order: `ORCA_AGENT_SESSION_ID`, `PASEO_AGENT_ID`, `TMUX_PANE`, then a standalone Codex thread ID, Claude session ID (`CLAUDE_CODE_SESSION_ID` or `CLAUDE_SESSION_ID`, or a unique live project registration inside Claude Code), or Pi’s runtime `PI_SESSION_FILE`. Without that path, auto uses the newest Pi transcript modified in the last 30 minutes for the current project. If several Pi sessions are using this directory, use an explicit `pi:<session-file>` to select one. The MCP equivalent is `"wake":[{"kind":"auto"}]`. An MCP server must inherit the owning session environment. If resolution fails, select an explicit destination.
 
 Use `orca:<session-id>` in Orca and `paseo:<agent-id>` in Paseo. Furin retains the submitting Orca CLI override and optional non-local environment for delivery. In Herdr, use the owning tmux pane or a documented outer CLI via `shell:`. In T3 Code and desktop IDEs without an external wake API, use `furin wait` for short tasks or a notification, webhook or configured shell callback for long tasks. Starting a separate bare Claude or Codex process for a managed session can conflict with its UI.
 

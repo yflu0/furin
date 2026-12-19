@@ -68,7 +68,7 @@ furin watch fs build/result.json --until 'exists()' --every 5s --timeout 2h \
 
 用 `furin get ID` 查询、`furin logs ID` 查看历史、`furin cancel ID` 取消。同步等待的退出码为 0（命中）、2（超时）、3（错误）。异步唤醒支持 Claude Code、Codex、OpenCode、Pi、tmux、Webhook、Shell 和 macOS 通知。接收端使用 `event_id` 去重。[操作示例](skills/furin/SKILL.md)
 
-在 Agent 会话中可用 `--wake auto`，MCP 对应 `"wake":[{"kind":"auto"}]`。提交时依次检查 Orca 会话、Paseo Agent、tmux 窗格和独立 Codex 线程。可显式指定 `orca:<session-id>` 或 `paseo:<agent-id>`；Orca 支持 `ORCA_CLI_COMMAND` 和非 local 的 `ORCA_ENVIRONMENT`。在 Herdr 中可指定已知窗格或通过 `shell:` 调用外层 CLI。T3 Code 等无外部唤醒接口的桌面 IDE 可用短时 `wait`，长时监听配 `notify`、`webhook:` 或 `shell:`。后台直接恢复裸 CLI 会与外层界面争用会话。
+在 Agent 会话中可用 `--wake auto`，MCP 对应 `"wake":[{"kind":"auto"}]`。提交时依次检查 Orca 会话、Paseo Agent、tmux 窗格、独立 Codex 线程、Claude Code 会话，再读取 Pi 提供的 `PI_SESSION_FILE`。没有明确的 Pi 会话路径时，查找当前项目最近 30 分钟内最新的 Pi 会话。同一目录同时打开多个 Pi 会话时，请用 `--wake pi:<session-file>` 指定目标。可显式指定 `orca:<session-id>` 或 `paseo:<agent-id>`；Orca 支持 `ORCA_CLI_COMMAND` 和非 local 的 `ORCA_ENVIRONMENT`。在 Herdr 中可指定已知窗格或通过 `shell:` 调用外层 CLI。T3 Code 等无外部唤醒接口的桌面 IDE 可用短时 `wait`，长时监听配 `notify`、`webhook:` 或 `shell:`。后台直接恢复裸 CLI 会与外层界面争用会话。
 
 ## MCP 与 Agent Skill
 

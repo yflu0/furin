@@ -249,11 +249,14 @@ fn lock_dir(path: &Path) -> Result<fs::File> {
     Ok(guard)
 }
 
-// Recognize the unmodified skill shipped with the previous desktop image.
+// Allow updates to unmodified skills shipped in earlier desktop images.
 fn owned_skill(bytes: &[u8]) -> bool {
     bytes == SKILL.as_bytes()
-        || furin_core::fingerprint(bytes)
-            == "ab1acaa3cdd96b739ff8383f517170fd593174138dcaf5a41b50697ec6296352"
+        || matches!(
+            furin_core::fingerprint(bytes).as_str(),
+            "ab1acaa3cdd96b739ff8383f517170fd593174138dcaf5a41b50697ec6296352"
+                | "54802f17aa2f03da7415bf0a65b7d881803a1cf51ce1e55892d3164eb32ffec2"
+        )
 }
 
 fn skill_state(directory: &Path) -> Result<&'static str> {
