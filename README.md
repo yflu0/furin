@@ -30,7 +30,7 @@ shasum -a 256 -c Furin-0.1.0-arm64.dmg.sha256
 open Furin-0.1.0-arm64.dmg
 ```
 
-Drag `Furin.app` to Applications and eject the image. Use the CLI from the installed copy. Add the following to your shell profile if you want it on PATH.
+Drag `Furin.app` to Applications and eject the image. Double-click Furin to open Settings. Close the window to keep the wind chime in the menu bar. Quitting the menu bar app leaves background watches running. Setup can install the CLI link in `~/.local/bin`. Add the following to your shell profile if you want it on PATH.
 
 ```sh
 export PATH="/Applications/Furin.app/Contents/Resources/bin:$PATH"
@@ -77,6 +77,8 @@ furin mcp install --target codex --dry-run
 furin mcp install --target codex
 furin skill install --target agents
 ```
+
+Setup lists Claude Code, Codex, Antigravity, Pi, Oh My Pi, OpenCode, Cursor (Grok Build) and the shared Agent Skills directory. Connect or disconnect each supported Skill or MCP entry independently. The CLI exposes the same state with `furin skill status --json` and `furin mcp status --json`. For example, `furin mcp uninstall --target codex` removes the matching Furin entry. OpenCode JSONC configurations use a copyable snippet for manual editing.
 
 The server offers `furin_probe`, `furin_wait` (up to 10 minutes), `furin_watch` (up to 24 hours), `furin_list`, `furin_status`, `furin_logs`, `furin_cancel`, `furin_windows`, `furin_locate`, `furin_tabs` and `furin_doctor`. For a single MCP sample, call `furin_probe` with `{"probe":{"kind":"fs","path":"/tmp/build-result.json"}}`. Results expose `structuredContent.data` and `untrusted: true`.
 

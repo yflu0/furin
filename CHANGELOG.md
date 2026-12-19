@@ -8,3 +8,4 @@
 - Added independently supervised window capture, accessibility reads, anchor-relative OCR and native notifications.
 - Added CLI, stdio MCP tools, embedded agent skills, client configuration installers and wake adapters.
 - Added arm64 app assembly, local signing, verified DMG generation, a Homebrew cask template and bilingual installation instructions.
+- Added native menu bar settings, live watch status and per-client Skill and MCP connection management.

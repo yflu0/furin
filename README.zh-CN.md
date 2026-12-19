@@ -30,7 +30,7 @@ shasum -a 256 -c Furin-0.1.0-arm64.dmg.sha256
 open Furin-0.1.0-arm64.dmg
 ```
 
-把 `Furin.app` 拖入“应用程序”，推出镜像，再从安装位置调用 CLI。可将第一行加入 shell 配置。
+把 `Furin.app` 拖入“应用程序”，推出镜像，双击 Furin 打开设置。关窗后可从菜单栏的风铃重新打开；退出菜单栏应用后，后台任务继续运行。在 Setup 页可将 CLI 链接到 `~/.local/bin`。可将第一行加入 shell 配置。
 
 ```sh
 export PATH="/Applications/Furin.app/Contents/Resources/bin:$PATH"
@@ -77,6 +77,8 @@ furin mcp install --target codex --dry-run
 furin mcp install --target codex
 furin skill install --target agents
 ```
+
+Setup 按 Claude Code、Codex、Antigravity、Pi、Oh My Pi、OpenCode、Cursor（Grok Build）和通用 Agent Skills 目录分行，可单独接入或断开各自支持的 Skill 与 MCP。命令行使用 `furin skill status --json` 和 `furin mcp status --json` 查询；例如 `furin mcp uninstall --target codex` 会移除匹配的 Furin 配置项。OpenCode 使用 JSONC 配置时可复制片段手动编辑。
 
 `furin_probe` 接受如 `{"probe":{"kind":"fs","path":"/tmp/build-result.json"}}` 的参数。`furin_wait` 最长同步等待 10 分钟，`furin_watch` 可注册最长 24 小时的任务。使用 `furin_list`、`furin_status`、`furin_logs`、`furin_cancel` 管理任务；使用 `furin_windows`、`furin_locate`、`furin_tabs` 发现目标，`furin_doctor` 检查服务。
 
