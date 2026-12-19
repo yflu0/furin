@@ -30,6 +30,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0 # Include previous release tags for the changelog comparison.
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -147,8 +148,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           dmg="Furin-${TAG#v}-arm64.dmg"
+          notes="$RUNNER_TEMP/release-notes.md"
+          python ../scripts/extract-release-notes.py "$TAG" "$dmg.sha256" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" > "$notes"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$dmg" "$dmg.sha256" --clobber
+            if [[ -s "$notes" ]]; then
+              gh release edit "$TAG" --notes-file "$notes"
+            fi
           else
-            gh release create "$TAG" "$dmg" "$dmg.sha256" --verify-tag --generate-notes --title "Furin $TAG"
+            notes_args=(--generate-notes)
+            if [[ -s "$notes" ]]; then notes_args=(--notes-file "$notes"); fi
+            gh release create "$TAG" "$dmg" "$dmg.sha256" --verify-tag "${notes_args[@]}" --title "Furin $TAG"
           fi
