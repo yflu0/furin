@@ -23,4 +23,4 @@ Keep commits focused and use English Conventional Commit subjects. Describe the 
 1. Set the workspace and app versions together. Build the app with `scripts/build-app.sh` and check the CLI and both LaunchAgents from the intended stable installation path.
 2. Build the DMG with `scripts/build-dmg.sh`. The script mounts it read-only, checks the installed files and signature, detaches it, and writes the SHA-256 sidecar.
 3. For public distribution, sign using a Developer ID identity and complete notarization and stapling. Generate and publish a checksum for the exact final DMG bytes.
-4. Set the public repository owner, version and final SHA-256 in the Homebrew cask. Copy it to the publishing tap's `Casks/` directory and test installation and upgrade. Keep the app and disk image out of Git. [Package verification](docs/phase5-verification.md)
+4. Set the release version and final SHA-256 in the Homebrew cask. Copy it to the publishing tap's `Casks/` directory and test installation and upgrade. Keep the app and disk image out of Git. [Package verification](docs/phase5-verification.md)

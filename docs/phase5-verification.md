@@ -44,7 +44,7 @@ Homebrew 7.0.20 parsed the cask with its own DSL. Its evaluated URL had the corr
 
 - Workspace format, check and strict Clippy passed. All 34 Rust tests passed, including installed-path discovery through a symlink and the standalone executable fallback. Swift built and passed all four tests. The local Command Line Tools linker emitted warnings for two missing search directories.
 - A case-insensitive `git grep` scan of tracked text and a byte scan of tracked files and the app found no matches for the checked private path, internal identifier, credential or temporary-debug patterns. Literal source URL hosts were reviewed against public standards, upstream registries, loopback fixtures and documentation examples. The Git index excludes the app, image, checksum sidecar and build trees.
-- For public distribution, set the cask owner to the release repository, sign with a Developer ID identity, notarize, and update the checksum after stapling. Verify Gatekeeper, TCC grants, toolbar authorization and upgrades on the final signed app at a stable path. The local ad-hoc signature establishes bundle integrity and does not establish a notarized publisher identity.
+- For public distribution, sign with a Developer ID identity, notarize, and update the checksum after stapling. Verify Gatekeeper, TCC grants, toolbar authorization and upgrades on the final signed app at a stable path. The local ad-hoc signature establishes bundle integrity and does not establish a notarized publisher identity.
 
 ## Reproduce
 

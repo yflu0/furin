@@ -24,7 +24,7 @@
 
 V0.1 支持 **Apple Silicon 和 macOS Sonoma 14 及以上版本**。浏览器探针支持 Chrome/Chromium；文件和命令探针无需安装浏览器扩展或获取录屏权限。
 
-**DMG 安装。** 将镜像和校验文件放在同一目录，执行以下命令。
+**DMG 安装。** 将镜像和校验文件下载到同一目录，再运行以下命令。[v0.1.0 发布页](https://github.com/yflu0/furin/releases/tag/v0.1.0)
 
 ```sh
 shasum -a 256 -c Furin-0.1.0-arm64.dmg.sha256
@@ -40,7 +40,7 @@ furin service install
 furin doctor --json
 ```
 
-**Homebrew 安装。** 发布者上传对应 DMG 并发布 tap 后，将 `FURIN_TAP` 设为该 tap 的名称，执行 `brew install --cask "${FURIN_TAP:?}/furin"`。Cask 安装应用并将 CLI 链接到 PATH。仓库中的模板保留了仓库所有者占位符，校验值对应本次实测镜像。[Cask 模板](packaging/homebrew/Casks/furin.rb)
+**Homebrew 安装。** Cask 指向指定版本的发布镜像，安装前会核对 SHA-256。可将它复制到 Homebrew tap 的 `Casks/` 目录。[Homebrew Cask](packaging/homebrew/Casks/furin.rb)
 
 **从源码构建。** 安装 Rust、Apple Command Line Tools 、Swift 6 工具链与 uv（用于生成镜像布局），在仓库根目录运行以下命令。
 

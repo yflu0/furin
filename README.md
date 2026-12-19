@@ -23,7 +23,7 @@ Furin lets an agent hand a condition and deadline to a local daemon. For example
 
 V0.1 targets **Apple Silicon, macOS Sonoma 14 or later**, and Chrome/Chromium for browser observations. Filesystem and command watches work without browser integration or screen recording permission.
 
-**DMG.** Place the disk image and its checksum file in the same directory, then run the following.
+**DMG.** Download the disk image and its checksum file into the same directory, then run the commands below. [v0.1.0 release](https://github.com/yflu0/furin/releases/tag/v0.1.0)
 
 ```sh
 shasum -a 256 -c Furin-0.1.0-arm64.dmg.sha256
@@ -39,7 +39,7 @@ furin service install
 furin doctor --json
 ```
 
-**Homebrew.** Once a publisher has released the matching DMG and tap, install with `brew install --cask "${FURIN_TAP:?set FURIN_TAP to the published tap}/furin"`. The cask installs the app and links `furin` into PATH. This checkout includes a cask template with an owner placeholder and the verified local image checksum. [Cask template](packaging/homebrew/Casks/furin.rb)
+**Homebrew.** The cask points to the versioned release image and verifies its SHA-256 before installation. It can be copied into the `Casks/` directory of a Homebrew tap. [Homebrew cask](packaging/homebrew/Casks/furin.rb)
 
 **Source.** Install Rust, the Apple Command Line Tools and a Swift 6 toolchain and `uv` (for the dmgbuild installer layout). From the checkout, run the commands below. The app build uses the committed artwork. Rendering artwork changes additionally requires Google Chrome and Node.js 20 or later.
 

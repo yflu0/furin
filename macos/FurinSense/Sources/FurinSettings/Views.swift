@@ -357,7 +357,7 @@ struct SettingsWindow: View {
       VStack(spacing: 0) {
         row("License") { Text(t("MIT License")).foregroundStyle(.secondary) }
         Hairline()
-        row("Repository") { Link(t("GitHub project (publisher placeholder)"), destination: URL(string:"https://github.com/OWNER/furin")!) }
+        row("Repository") { Link("yflu0/furin", destination: URL(string:"https://github.com/yflu0/furin")!) }
         Hairline()
         Text(t("Product names and logos are trademarks of their respective owners."))
           .font(.caption).foregroundStyle(.secondary).padding(.top, 14).frame(maxWidth: .infinity, alignment: .leading)

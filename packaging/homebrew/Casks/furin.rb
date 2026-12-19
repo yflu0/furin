@@ -2,13 +2,12 @@ cask "furin" do
   arch arm: "arm64"
 
   version "0.1.0"
-  sha256 "b990a82638c1eb9ab0b5e0d65c1afb9b85db35f0e6c375eb8056841ddfd28c38"
+  sha256 "df3ab50bb0e829115c50194732b4a82ff71a1b13442c1241822503a88e815360"
 
-  # Replace OWNER with the public release repository owner before publishing the tap.
-  url "https://github.com/OWNER/furin/releases/download/v#{version}/Furin-#{version}-#{arch}.dmg"
+  url "https://github.com/yflu0/furin/releases/download/v#{version}/Furin-#{version}-#{arch}.dmg"
   name "Furin"
   desc "Local watch and wake daemon for agent sessions"
-  homepage "https://github.com/OWNER/furin"
+  homepage "https://github.com/yflu0/furin"
 
   depends_on arch: :arm64
   depends_on macos: :sonoma

@@ -1,6 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Furin",
+  "homepage_url": "https://github.com/yflu0/furin",
   "version": "0.1.0",
   "description": "Read the status of tabs you select for local Furin watches.",
   "permissions": [
