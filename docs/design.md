@@ -106,7 +106,7 @@ Includes `schema`, `event_id`, `kind`, `job`, `probe`, `condition`, `result` (`v
 - Setup & Integrations: `furin doctor`, `furin mcp`, `furin service install|uninstall|status`, `furin skill install`, `furin mcp install`, `furin extension install`
 
 ### MCP Tools (`furin mcp` via stdio)
-`furin_windows`, `furin_locate`, `furin_probe`, `furin_wait` (max 10m with MCP progress notifications), `furin_watch` (up to 24h), `furin_list`, `furin_get`, `furin_cancel`.
+`furin_windows`, `furin_locate`, `furin_tabs`, `furin_probe`, `furin_wait` (max 10m with MCP progress notifications), `furin_watch` (up to 24h), `furin_list`, `furin_status`, `furin_cancel`, `furin_logs`, `furin_doctor`.
 
 ---
 

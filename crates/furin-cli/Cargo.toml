@@ -8,6 +8,9 @@ name = "furin"
 path = "src/main.rs"
 
 [dependencies]
+furin-mcp = { path = "../furin-mcp" }
+toml_edit = "0.25"
+tempfile = "3"
 furin-sense-client = { path = "../furin-sense-client" }
 clap = { version = "4", features = ["derive"] }
 furin-core.workspace = true
@@ -20,7 +23,6 @@ anyhow = "1"
 plist = "1"
 
 [dev-dependencies]
-tempfile = "3"
 rusqlite = "0.32"
 tiny_http = "0.12"
 hmac = "0.12"

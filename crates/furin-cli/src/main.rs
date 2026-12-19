@@ -1,5 +1,6 @@
 mod bridge;
 mod daemon;
+mod install;
 mod service;
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -32,6 +33,16 @@ enum Command {
     Extension {
         #[command(subcommand)]
         action: Extension,
+    },
+    /// Start the MCP stdio server, or install its client configuration.
+    Mcp {
+        #[command(subcommand)]
+        action: Option<install::McpAction>,
+    },
+    /// Install the embedded agent skill.
+    Skill {
+        #[command(subcommand)]
+        action: install::SkillAction,
     },
     Windows,
     Locate {
@@ -66,6 +77,9 @@ enum Command {
     Purge,
     Service {
         action: Service,
+        /// Isolated LaunchAgent directory, labels and state for this installation.
+        #[arg(long)]
+        dir: Option<PathBuf>,
     },
     Doctor,
 }
@@ -73,7 +87,10 @@ enum Command {
 enum Extension {
     Install {
         #[arg(long)]
-        extension_id: String,
+        extension_id: Option<String>,
+        /// Override the Chrome NativeMessagingHosts directory.
+        #[arg(long)]
+        dir: Option<PathBuf>,
     },
 }
 #[derive(Clone, Copy, ValueEnum)]
@@ -356,6 +373,70 @@ impl WatchArgs {
         Ok(j)
     }
 }
+#[derive(Clone)]
+struct McpBackend(PathBuf);
+impl furin_mcp::Backend for McpBackend {
+    async fn call(&self, method: &'static str, params: Value) -> Result<Value> {
+        if matches!(method, "windows" | "locate") {
+            return furin_sense_client::sense(method, params)
+                .await
+                .context("window observation failed; check FurinSense with furin doctor");
+        }
+        daemon::ensure_daemon(&self.0)
+            .await
+            .context("cannot connect to furin daemon; run furin doctor")?;
+        if method == "doctor" {
+            doctor(&self.0).await
+        } else {
+            daemon::call(&self.0, method, params).await
+        }
+    }
+}
+async fn doctor(root: &std::path::Path) -> Result<Value> {
+    use std::os::unix::fs::PermissionsExt;
+    let daemon = daemon::call(root, "ping", json!({})).await?;
+    let status = tokio::time::timeout(
+        Duration::from_secs(2),
+        furin_sense_client::sense("status", json!({})),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok);
+    let manifest = std::fs::read(bridge::manifest()?)
+        .ok()
+        .and_then(|v| serde_json::from_slice::<Value>(&v).ok());
+    let host_valid = manifest.is_some_and(|v| {
+        v["name"] == "sh.furin.bridge"
+            && v["type"] == "stdio"
+            && v["path"]
+                .as_str()
+                .is_some_and(|s| std::path::Path::new(s).is_file())
+            && v["allowed_origins"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty())
+    });
+    let pid = format!("pid {}(", daemon["pid"]);
+    let assertions = tokio::process::Command::new("/usr/bin/pmset")
+        .args(["-g", "assertions"])
+        .output()
+        .await
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            let text = String::from_utf8_lossy(&o.stdout);
+            ["PreventUserIdleSystemSleep", "PreventUserIdleDisplaySleep"]
+                .into_iter()
+                .filter(|name| {
+                    text.lines().any(|l| {
+                        l.contains(&pid) && l.contains("Furin active watches") && l.contains(name)
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+    Ok(
+        json!({"daemon":daemon,"socket_mode":format!("{:o}",std::fs::metadata(root.join("furin.sock"))?.permissions().mode()&0o777),"database_present":root.join("state.db").exists(),"sense":{"reachable":status.is_some(),"permissions":status},"power_assertions":assertions,"chrome_host_manifest":host_valid,"cdp_reachable":furin_probes::browser::reachable().await}),
+    )
+}
 async fn execute(cmd: Command) -> Result<(Value, u8)> {
     let root = match std::env::var_os("FURIN_HOME") {
         Some(s) => PathBuf::from(s),
@@ -363,13 +444,26 @@ async fn execute(cmd: Command) -> Result<(Value, u8)> {
     };
     ensure!(root.is_absolute(), "expected absolute state directory");
     match cmd {
+        Command::Mcp { action: None } => {
+            furin_mcp::serve(McpBackend(root)).await?;
+            return Ok((Value::Null, 0));
+        }
+        Command::Mcp {
+            action: Some(action),
+        } => return Ok((install::mcp(action)?, 0)),
+        Command::Skill { action } => return Ok((install::skill(action)?, 0)),
         Command::BridgeNm { .. } => {
             bridge::host(&root).await?;
             return Ok((Value::Null, 0));
         }
         Command::Extension {
-            action: Extension::Install { extension_id },
-        } => return Ok((bridge::install(&root, &extension_id)?, 0)),
+            action: Extension::Install { extension_id, dir },
+        } => {
+            return Ok((
+                bridge::install(&root, extension_id.as_deref(), dir.as_deref())?,
+                0,
+            ))
+        }
         Command::Windows => return Ok((furin_sense_client::sense("windows", json!({})).await?, 0)),
         Command::Locate {
             window,
@@ -389,7 +483,9 @@ async fn execute(cmd: Command) -> Result<(Value, u8)> {
             daemon::serve(&root).await?;
             return Ok((json!({"stopped":true}), 0));
         }
-        Command::Service { action } => return Ok((service::manage(&root, action).await?, 0)),
+        Command::Service { action, dir } => {
+            return Ok((service::manage(&root, action, dir.as_deref()).await?, 0))
+        }
         _ => {}
     }
     daemon::ensure_daemon(&root).await?;
@@ -431,51 +527,7 @@ async fn execute(cmd: Command) -> Result<(Value, u8)> {
             daemon::call(&root, "cancel", json!({"id":id,"all":all})).await?
         }
         Command::Purge => daemon::call(&root, "purge", json!({})).await?,
-        Command::Doctor => {
-            use std::os::unix::fs::PermissionsExt;
-            let daemon = daemon::call(&root, "ping", json!({})).await?;
-            let status = tokio::time::timeout(
-                Duration::from_secs(2),
-                furin_sense_client::sense("status", json!({})),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok);
-            let manifest = std::fs::read(bridge::manifest()?)
-                .ok()
-                .and_then(|v| serde_json::from_slice::<Value>(&v).ok());
-            let host_valid = manifest.is_some_and(|v| {
-                v["name"] == "sh.furin.bridge"
-                    && v["type"] == "stdio"
-                    && v["path"]
-                        .as_str()
-                        .is_some_and(|s| std::path::Path::new(s).is_file())
-                    && v["allowed_origins"]
-                        .as_array()
-                        .is_some_and(|v| !v.is_empty())
-            });
-            let pid = format!("pid {}(", daemon["pid"]);
-            let assertions = tokio::process::Command::new("/usr/bin/pmset")
-                .args(["-g", "assertions"])
-                .output()
-                .await
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| {
-                    let text = String::from_utf8_lossy(&o.stdout);
-                    ["PreventUserIdleSystemSleep", "PreventUserIdleDisplaySleep"]
-                        .into_iter()
-                        .filter(|name| {
-                            text.lines().any(|l| {
-                                l.contains(&pid)
-                                    && l.contains("Furin active watches")
-                                    && l.contains(name)
-                            })
-                        })
-                        .collect::<Vec<_>>()
-                });
-            json!({"daemon":daemon,"socket_mode":format!("{:o}",std::fs::metadata(root.join("furin.sock"))?.permissions().mode()&0o777),"database_present":root.join("state.db").exists(),"sense":{"reachable":status.is_some(),"permissions":status},"power_assertions":assertions,"chrome_host_manifest":host_valid,"cdp_reachable":furin_probes::browser::reachable().await})
-        }
+        Command::Doctor => doctor(&root).await?,
         _ => unreachable!(),
     };
     Ok((v, 0))
@@ -494,9 +546,12 @@ async fn main() -> std::process::ExitCode {
             return 3.into();
         }
     };
-    let native = matches!(cli.command, Command::BridgeNm { .. });
+    let stdio = matches!(
+        cli.command,
+        Command::BridgeNm { .. } | Command::Mcp { action: None }
+    );
     match execute(cli.command).await {
-        Ok((_, code)) if native => code.into(),
+        Ok((_, code)) if stdio => code.into(),
         Ok((value, code)) => {
             if cli.json {
                 println!("{value}");
@@ -506,7 +561,7 @@ async fn main() -> std::process::ExitCode {
             code.into()
         }
         Err(e) => {
-            if cli.json {
+            if cli.json && !stdio {
                 println!("{}", json!({"error":e.to_string()}));
             } else {
                 eprintln!("furin: {e}");

@@ -128,11 +128,13 @@ fn atomic(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     fs::rename(tmp, path)?;
     Ok(())
 }
-pub fn install(root: &Path, id: &str) -> Result<Value> {
-    ensure!(
-        id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b)),
-        "invalid Chrome extension ID"
-    );
+pub fn install(root: &Path, id: Option<&str>, dir: Option<&Path>) -> Result<Value> {
+    if let Some(id) = id {
+        ensure!(
+            id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b)),
+            "invalid Chrome extension ID"
+        );
+    }
     crate::daemon::private_dir(root)?;
     let shim = root.join("bridge-nm");
     let script = format!(
@@ -140,13 +142,53 @@ pub fn install(root: &Path, id: &str) -> Result<Value> {
         quote(root)?,
         quote(&std::env::current_exe()?)?
     );
-    atomic(&shim, script.as_bytes(), 0o700)?;
-    let file = manifest()?;
-    fs::create_dir_all(file.parent().unwrap())?;
+    let file = match dir {
+        Some(path) => path.join("sh.furin.bridge.json"),
+        None => manifest()?,
+    };
+    let extension = root.join("chrome");
+    let assets = [
+        (
+            "manifest.json",
+            include_bytes!("../../../extension/chrome/manifest.json").as_slice(),
+        ),
+        (
+            "background.js",
+            include_bytes!("../../../extension/chrome/background.js").as_slice(),
+        ),
+        (
+            "reader.js",
+            include_bytes!("../../../extension/chrome/reader.js").as_slice(),
+        ),
+    ];
+
+    for (name, data) in assets {
+        crate::install::owned_file(&extension.join(name), data, true)?;
+    }
+    let Some(id) = id else {
+        for (name, data) in assets {
+            crate::install::owned_file(&extension.join(name), data, false)?;
+        }
+        return Ok(
+            json!({"extension_dir":extension,"instructions":"Load extension_dir unpacked in chrome://extensions, then run furin extension install --extension-id ID with its displayed ID."}),
+        );
+    };
     let host = json!({"name":"sh.furin.bridge","description":"Furin read-only tab observations","path":shim,"type":"stdio","allowed_origins":[format!("chrome-extension://{id}/")]});
-    atomic(&file, &serde_json::to_vec_pretty(&host)?, 0o600)?;
+    let bytes = serde_json::to_vec_pretty(&host)?;
+    crate::install::owned_file(&file, &bytes, true)?;
+    match crate::install::existing(&shim)? {
+        Some(old) => ensure!(
+            old == script.as_bytes(),
+            "existing native host shim differs"
+        ),
+        None => atomic(&shim, script.as_bytes(), 0o700)?,
+    }
+    for (name, data) in assets {
+        crate::install::owned_file(&extension.join(name), data, false)?;
+    }
+    crate::install::owned_file(&file, &bytes, false)?;
     Ok(
-        json!({"manifest":file,"instructions":"In chrome://extensions enable Developer mode, load extension/chrome as unpacked, then click Furin on the tab to observe."}),
+        json!({"manifest":file,"shim":shim,"extension_dir":extension,"instructions":"In chrome://extensions enable Developer mode, load extension_dir as unpacked, then click Furin on the tab to observe. Use the extension ID shown for that directory when registering the host."}),
     )
 }
 

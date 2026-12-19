@@ -20,11 +20,29 @@ async fn launch(args: &[&str]) -> Result<bool> {
         .await?
         .success())
 }
-pub async fn manage(root: &Path, action: Service) -> Result<Value> {
+pub async fn manage(root: &Path, action: Service, dir: Option<&Path>) -> Result<Value> {
     let home = PathBuf::from(std::env::var_os("HOME").context("missing HOME")?);
-    let sense = manage_one(root, &home, action, "sh.furin.sense").await?;
-    let mut daemon = manage_one(root, &home, action, "sh.furin.daemon").await?;
+    let directory = match dir {
+        Some(d) => std::env::current_dir()?.join(d),
+        None => home.join("Library/LaunchAgents"),
+    };
+    let suffix = dir
+        .map(|_| {
+            format!(
+                ".{}",
+                &furin_core::fingerprint(directory.as_os_str().as_encoded_bytes())[..16]
+            )
+        })
+        .unwrap_or_default();
+    let state = if dir.is_some() {
+        directory.join("state")
+    } else {
+        root.to_owned()
+    };
+    let sense = manage_one(&state, &home, &directory, action, "sense", &suffix).await?;
+    let mut daemon = manage_one(&state, &home, &directory, action, "daemon", &suffix).await?;
     daemon["sense"] = sense;
+    daemon["state_dir"] = json!(state);
     Ok(daemon)
 }
 fn helper(home: &Path) -> Result<PathBuf> {
@@ -41,40 +59,85 @@ fn helper(home: &Path) -> Result<PathBuf> {
         .find(|p| p.is_absolute() && p.is_file())
         .context("install FurinSense alongside furin or set FURIN_SENSE_BIN to its absolute path")
 }
-async fn manage_one(root: &Path, home: &Path, action: Service, name: &str) -> Result<Value> {
-    let path = home
-        .join("Library/LaunchAgents")
-        .join(format!("{name}.plist"));
+async fn manage_one(
+    root: &Path,
+    home: &Path,
+    directory: &Path,
+    action: Service,
+    role: &str,
+    suffix: &str,
+) -> Result<Value> {
+    let name = format!("sh.furin.{role}{suffix}");
+    let path = directory.join(format!("{name}.plist"));
     let domain = format!("gui/{}", unsafe { libc::geteuid() });
     let label = format!("{domain}/{name}");
     let loaded = launch(&["print", &label]).await?;
+    let installed = path.try_exists()?;
+    if installed && !matches!(action, Service::Status) {
+        let bytes = crate::install::existing(&path)?.context("missing LaunchAgent plist")?;
+        let plist = Plist::from_reader(std::io::Cursor::new(bytes))?;
+        let config = plist
+            .as_dictionary()
+            .context("expected LaunchAgent dictionary")?;
+        ensure!(
+            config.get("Label").and_then(Plist::as_string) == Some(name.as_str())
+                && config
+                    .get("ProgramArguments")
+                    .and_then(Plist::as_array)
+                    .and_then(|a| a.get(1))
+                    .and_then(Plist::as_string)
+                    == Some(if role == "sense" { "serve" } else { "daemon" })
+                && config
+                    .get("EnvironmentVariables")
+                    .and_then(Plist::as_dictionary)
+                    .and_then(|env| env.get("FURIN_HOME"))
+                    .and_then(Plist::as_string)
+                    == root.to_str(),
+            "existing LaunchAgent configuration differs at {}",
+            path.display()
+        );
+    }
     match action {
-        Service::Status => Ok(json!({"installed":path.exists(),"loaded":loaded})),
+        Service::Status => {
+            Ok(json!({"label":name,"path":path,"installed":path.exists(),"loaded":loaded}))
+        }
         Service::Uninstall => {
             if loaded {
                 ensure!(
-                    launch(&["bootout", &label]).await?,
+                    installed
+                        && launch(&[
+                            "bootout",
+                            &domain,
+                            path.to_str().context("invalid plist path")?
+                        ])
+                        .await?,
                     "launchctl bootout failed"
                 );
             }
             if path.exists() {
-                fs::remove_file(path)?;
+                fs::remove_file(&path)?;
             }
-            Ok(json!({"installed":false}))
+            Ok(json!({"label":name,"path":path,"installed":false}))
         }
         Service::Install => {
             if loaded {
-                return Ok(json!({"installed":path.exists(),"loaded":true}));
+                ensure!(
+                    path.is_file(),
+                    "service label already loaded from another location"
+                );
+                return Ok(
+                    json!({"label":name,"path":path,"installed":path.exists(),"loaded":true}),
+                );
             }
             daemon::private_dir(root)?;
-            let is_sense = name == "sh.furin.sense";
+            let is_sense = role == "sense";
             let executable = if is_sense {
                 helper(home)?
             } else {
                 std::env::current_exe()?
             };
             let mut p = Dictionary::new();
-            p.insert("Label".into(), name.into());
+            p.insert("Label".into(), name.clone().into());
             p.insert("RunAtLoad".into(), true.into());
             p.insert("KeepAlive".into(), true.into());
             p.insert(
@@ -102,10 +165,11 @@ async fn manage_one(root: &Path, home: &Path, action: Service, name: &str) -> Re
                 }
             }
             p.insert("EnvironmentVariables".into(), Plist::Dictionary(env));
-            fs::create_dir_all(path.parent().unwrap())?;
-            let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-            Plist::Dictionary(p).to_file_xml(&temp)?;
-            fs::rename(temp, &path)?;
+            if !installed {
+                let mut bytes = Vec::new();
+                Plist::Dictionary(p).to_writer_xml(&mut bytes)?;
+                crate::install::owned_file(&path, &bytes, false)?;
+            }
             if !is_sense {
                 if let Ok(info) = daemon::call(root, "ping", json!({})).await {
                     if let Some(pid) = info["pid"].as_i64() {
@@ -131,7 +195,7 @@ async fn manage_one(root: &Path, home: &Path, action: Service, name: &str) -> Re
                 })
                 .is_ok()
                 {
-                    return Ok(json!({"installed":true,"loaded":true}));
+                    return Ok(json!({"label":name,"path":path,"installed":true,"loaded":true}));
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
