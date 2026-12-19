@@ -2,7 +2,7 @@ cask "furin" do
   arch arm: "arm64"
 
   version "0.1.0"
-  sha256 "f8877a47735381e055606b0ba598ae0bc3cd00b243ce03d6ff6468db5b7185ea"
+  sha256 "77cf7dcee7938fb4f938cbc795d72284a8af3b56442f5e10da87d98959e4d102"
 
   # Replace OWNER with the public release repository owner before publishing the tap.
   url "https://github.com/OWNER/furin/releases/download/v#{version}/Furin-#{version}-#{arch}.dmg"
