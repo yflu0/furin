@@ -13,7 +13,7 @@ import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI = ROOT / "target/debug/furin"
+CLI = Path(os.environ.get("FURIN_TEST_CLI", ROOT / "target/debug/furin"))
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 
@@ -35,7 +35,7 @@ class Run:
         self.env["FURIN_CDP_PROFILE"] = str(self.path / "profile")
 
     def process(self, args, **kwargs):
-        p = subprocess.Popen(args, env=self.env, cwd=self.path, stderr=subprocess.DEVNULL, **kwargs)
+        p = subprocess.Popen(args, env=kwargs.pop("env",self.env), cwd=self.path, stderr=subprocess.DEVNULL, **kwargs)
         def close():
             if p.poll() is None:
                 p.terminate()
@@ -97,7 +97,15 @@ def native(run):
         return data
     wait(lambda: run.sense("status").get("ocr_ready"),timeout=90)
     print("resident ready after",round(time.monotonic()-start,2),"s",flush=True)
-    visible = capture()
+    # WindowServer may still be drawing the opening transition after Vision is ready.
+    previous = capture()
+    def settled():
+        nonlocal previous
+        current = capture()
+        steady = all(current[k] == previous[k] for k in ("width", "height", "dhash"))
+        previous = current
+        return current if steady else None
+    visible = wait(settled)
     action("cover")
     wait(lambda: action("state")["cover_in_front"])
     for _ in range(3):
@@ -133,11 +141,14 @@ def native(run):
         print("AX read matched",flush=True)
 
 
-def browser(run):
+def browser(run, register=None):
     ready = threading.Event()
+    loaded = threading.Event()
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *args): pass
         def do_GET(self):
+            if self.path == "/watch":
+                loaded.set()
             status = {"/unauthorized": 401, "/redirect": 302}.get(self.path, 200)
             if self.path in ("/state","/unauthorized"):
                 body=json.dumps({"ready":ready.is_set()}).encode()
@@ -160,7 +171,8 @@ def browser(run):
     origin=f"http://127.0.0.1:{server.server_port}"
     profile=run.path/"profile"
     proc=run.process([CHROME,f"--user-data-dir={profile}","--remote-debugging-port=0","--no-first-run",
-                      "--no-default-browser-check","--disable-background-networking","--disable-sync","--no-proxy-server",origin+"/watch"],stdout=subprocess.DEVNULL)
+                      "--no-default-browser-check","--disable-background-networking","--disable-sync","--no-proxy-server",origin+"/watch"],stdout=subprocess.DEVNULL,
+                     env={**run.env,"HOME":os.environ["HOME"]})
     wait(lambda: (profile/"DevToolsActivePort").is_file())
     port=(profile/"DevToolsActivePort").read_text().splitlines()[0]
     debug=f"http://127.0.0.1:{port}"
@@ -168,6 +180,8 @@ def browser(run):
     def pages():
         return json.load(open_local(debug+"/json/list",timeout=3))
     target=wait(lambda: next((p for p in pages() if p["url"]==origin+"/watch"),None))
+    assert loaded.wait(12), "Chrome did not reach its loopback fixture"
+    wait(lambda: any(p["id"] == target["id"] and p["title"] == "Fixture" for p in pages()), timeout=12)
     second=json.load(open_local(urllib.request.Request(debug+"/json/new?"+origin+"/other",method="PUT")))
     for tab in [target,second]:
         open_local(debug+"/json/activate/"+tab["id"]).read()
@@ -180,8 +194,11 @@ def browser(run):
     observed=probe("--capture-response","/state")
     assert observed["observation"]["value"]["status"]==200
     assert observed["observation"]["value"]["json"] == {"ready": False}
-    job=run.cli("watch","browser","--cdp","auto","--url-match","/watch$","--fetch","/state","--until","json($.ready) == true",
-                "--every","150ms","--timeout","20s","--wake","shell:cat > browser-event")
+    if register:
+        job = {"id": register(target["id"], run.path)}
+    else:
+        job=run.cli("watch","browser","--cdp","auto","--url-match","/watch$","--fetch","/state","--until","json($.ready) == true",
+                    "--every","150ms","--timeout","20s","--wake","shell:cat > browser-event")
     wait(lambda: run.cli("logs",job["id"])["observations"])
     ready.set()
     wait(lambda: (run.path/"browser-event").exists())
