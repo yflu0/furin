@@ -7,6 +7,8 @@ English | [简体中文](README-zh.md)
 
 # Furin
 
+[![CI](https://github.com/yflu0/furin/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yflu0/furin/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/yflu0/furin)](https://github.com/yflu0/furin/releases/latest) [![License](https://img.shields.io/github/license/yflu0/furin)](https://github.com/yflu0/furin/blob/main/LICENSE)
+
 Furin lets an agent hand a condition and deadline to a local daemon. For example, a build may finish after the agent's turn ends. Furin can watch its status file, a background Chrome tab or a selected Mac window, then send the result to the originating session. Sampling runs locally without model calls. The originating agent can disconnect after registering a watch.
 
 ## Choose a signal
@@ -30,6 +32,8 @@ shasum -a 256 -c Furin-0.1.0-arm64.dmg.sha256
 open Furin-0.1.0-arm64.dmg
 ```
 
+The v0.1.0 app is ad-hoc signed. If macOS blocks its first launch after you verify the checksum, choose **Open Anyway** for Furin in System Settings → Privacy & Security.
+
 Drag `Furin.app` to Applications and eject the image. Double-click Furin to open the setup guide. Settings controls the interface language and Dock icon. Close the window to keep the wind chime in the menu bar. Quitting the menu bar app leaves background watches running. Setup can install the CLI link in `~/.local/bin`. Add the following to your shell profile if you want it on PATH.
 
 ```sh
@@ -39,8 +43,6 @@ furin service install
 furin doctor --json
 ```
 
-**Homebrew.** The cask points to the versioned release image and verifies its SHA-256 before installation. It can be copied into the `Casks/` directory of a Homebrew tap. [Homebrew cask](packaging/homebrew/Casks/furin.rb)
-
 **Source.** Install Rust, the Apple Command Line Tools and a Swift 6 toolchain and `uv` (for the dmgbuild installer layout). From the checkout, run the commands below. The app build uses the committed artwork. Rendering artwork changes additionally requires Google Chrome and Node.js 20 or later.
 
 ```sh
@@ -48,9 +50,7 @@ scripts/build-app.sh
 scripts/build-dmg.sh
 ```
 
-The outputs are in `dist/`. Local builds default to ad-hoc signing. A distributor can set `CODESIGN_IDENTITY` for a Developer ID build and notarize the final artifact before publication. The release report identifies the signing and operating-system checks performed. [Verification](docs/phase9-verification.md)
-
-Local builds are not notarized. Verify the checksum and source, then try opening the app. If Gatekeeper blocks it, use Open Anyway for Furin in System Settings → Privacy & Security.
+The outputs are in `dist/`. Local builds default to ad-hoc signing. A distributor can set `CODESIGN_IDENTITY` for a Developer ID build and notarize the final artifact before publication.
 
 ## CLI quick start
 
@@ -122,4 +122,4 @@ Screen and page observations are processed locally, including Vision OCR. Matche
 
 ## Roadmap
 
-V0.1 covers the local macOS daemon, Swift perception helper, Chrome drivers, CLI and MCP server. Safari, Firefox BiDi and a Linux core are future design targets. Distribution follow-up includes notarization, a published tap and testing packaged upgrades on macOS 14. [Design](docs/design.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+V0.1 covers the local macOS daemon, Swift perception helper, Chrome drivers, CLI and MCP server. Safari, Firefox BiDi and a Linux core are future design targets. Distribution follow-up includes notarization and testing packaged upgrades on macOS 14. [Design](docs/design.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)

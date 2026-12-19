@@ -7,6 +7,7 @@
 
 # Furin 风铃
 
+[![CI](https://github.com/yflu0/furin/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/yflu0/furin/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/yflu0/furin)](https://github.com/yflu0/furin/releases/latest) [![License](https://img.shields.io/github/license/yflu0/furin)](https://github.com/yflu0/furin/blob/main/LICENSE)
 
 构建结束时，启动构建的 Agent 可能早已退出。Furin 可以接手对状态文件、后台 Chrome 标签页或 Mac 窗口的轮询，在指定条件成立或截止时间到达时唤醒原会话。采样在本机运行，等待期间无需调用模型。注册长期任务后，客户端可以断开连接。
 
@@ -31,6 +32,8 @@ shasum -a 256 -c Furin-0.1.0-arm64.dmg.sha256
 open Furin-0.1.0-arm64.dmg
 ```
 
+v0.1.0 使用 ad-hoc 签名。核对校验和后，如果 macOS 在首次启动时拦截应用，请前往「系统设置 → 隐私与安全性」，为 Furin 选择「仍要打开」。
+
 把 `Furin.app` 拖入“应用程序”，推出镜像，首次双击 Furin 打开引导。设置中可切换语言与程序坞图标。关窗后可从菜单栏的风铃重新打开；退出菜单栏应用后，后台任务继续运行。在 Setup 页可将 CLI 链接到 `~/.local/bin`。可将第一行加入 shell 配置。
 
 ```sh
@@ -40,8 +43,6 @@ furin service install
 furin doctor --json
 ```
 
-**Homebrew 安装。** Cask 指向指定版本的发布镜像，安装前会核对 SHA-256。可将它复制到 Homebrew tap 的 `Casks/` 目录。[Homebrew Cask](packaging/homebrew/Casks/furin.rb)
-
 **从源码构建。** 安装 Rust、Apple Command Line Tools 、Swift 6 工具链与 uv（用于生成镜像布局），在仓库根目录运行以下命令。
 
 ```sh
@@ -49,9 +50,7 @@ scripts/build-app.sh
 scripts/build-dmg.sh
 ```
 
-应用与镜像在 `dist/` 中。构建直接使用已提交的视觉素材；重新渲染需要本机 Chrome 和 Node.js 20 或以上版本。默认使用 ad-hoc 本地签名。发布者可通过 `CODESIGN_IDENTITY` 指定 Developer ID 身份，并在发布前完成公证。[构建与验收记录](docs/phase9-verification.md)
-
-本地构建未经公证。核对校验和并确认来源后，先尝试打开应用。如果系统拦截，请到「系统设置 → 隐私与安全性」针对 Furin 选择「仍要打开」。
+应用与镜像在 `dist/` 中。构建直接使用已提交的视觉素材；重新渲染需要本机 Chrome 和 Node.js 20 或以上版本。默认使用 ad-hoc 本地签名。发布者可通过 `CODESIGN_IDENTITY` 指定 Developer ID 身份，并在发布前完成公证。
 
 ## CLI 快速上手
 
@@ -121,4 +120,4 @@ Setup 按 Claude Code、Codex、Antigravity、Pi、Oh My Pi、OpenCode、Cursor�
 
 截图与网页在本机采样，Vision OCR 在本机执行。浏览器抓取命中时仅可向唤醒目标透传有界的产物文件名；待投递值加密保存，全部投递确认后清除。显式 webhook 和恢复后的 Agent 可能按配置向外发送数据。[MIT 许可证](LICENSE)
 
-Safari、Firefox BiDi 及 Linux 核心属于后续设计目标。公开分发前还需完成公证、tap 发布和 macOS 14 上的安装升级验证。[设计文档](docs/design.md) · [贡献指南](CONTRIBUTING.md) · [版本记录](CHANGELOG.md)
+Safari、Firefox BiDi 及 Linux 核心属于后续设计目标。公开分发前还需完成公证和 macOS 14 上的安装升级验证。[设计文档](docs/design.md) · [贡献指南](CONTRIBUTING.md) · [版本记录](CHANGELOG.md)

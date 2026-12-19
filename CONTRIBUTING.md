@@ -12,7 +12,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 (cd macos/FurinSense && swift build && swift test)
 ```
 
-For desktop changes, use the test-owned windows, loopback HTTP fixture and temporary Chrome profile. Record OS and tool versions with measurements. Keep desktop captures, private URLs, account names, credentials and real agent session IDs out of issues and commits. [Desktop checks](docs/phase4-verification.md)
+For desktop changes, use the test-owned windows, loopback HTTP fixture and temporary Chrome profile. Record OS and tool versions with measurements. Keep desktop captures, private URLs, account names, credentials and real agent session IDs out of issues and commits. [Desktop checks](tests/phase4_macos.py)
 
 The editable artwork lives in `mac/` and `docs/assets/src/`, with the architecture drawing in `docs/assets/architecture.svg`. Run `scripts/render-assets.sh` after a source change and include the corresponding rendered assets. Use an installed Google Chrome or set `CHROME_BIN` to its executable. No network assets or npm packages are required.
 
@@ -20,7 +20,7 @@ Keep commits focused and use English Conventional Commit subjects. Describe the 
 
 ## Preparing a release
 
-1. Set the workspace and app versions together. Build the app with `scripts/build-app.sh` and check the CLI and both LaunchAgents from the intended stable installation path.
-2. Build the DMG with `scripts/build-dmg.sh`. The script mounts it read-only, checks the installed files and signature, detaches it, and writes the SHA-256 sidecar.
-3. For public distribution, sign using a Developer ID identity and complete notarization and stapling. Generate and publish a checksum for the exact final DMG bytes.
-4. Set the release version and final SHA-256 in the Homebrew cask. Copy it to the publishing tap's `Casks/` directory and test installation and upgrade. Keep the app and disk image out of Git. [Package verification](docs/phase5-verification.md)
+1. Set matching versions in the workspace manifest, app Info.plist and Chrome extension manifest. To rehearse a candidate, manually run the Release workflow from its branch with the planned tag and dry-run enabled.
+2. Push the matching version tag to build and publish. The workflow tests the tagged commit, builds the Apple Silicon app, mounts and verifies the image, and checks its SHA-256. To publish manually, select the release tag as the workflow ref.
+3. For Developer ID signing, configure the Actions secrets `DEVELOPER_ID_P12` (base64-encoded certificate and private key) and `DEVELOPER_ID_PASSWORD` (export password). For notarization also supply App Store Connect team API credentials in `NOTARY_KEY_P8` (PEM), `NOTARY_KEY_ID` and `NOTARY_ISSUER_ID`. Without signing credentials the workflow builds an ad-hoc signed image.
+4. Verify the published DMG against its SHA-256 sidecar before installing. Keep both artifacts out of Git.
