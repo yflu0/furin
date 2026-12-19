@@ -9,3 +9,5 @@
 *.db-shm
 __pycache__/
 /dist/
+
+/tmp/
