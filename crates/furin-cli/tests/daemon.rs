@@ -680,3 +680,34 @@ fn installed_host_routes_cli_browser_reads_through_native_stdio() {
     extension.join().unwrap();
     assert!(host.wait().unwrap().success());
 }
+
+#[test]
+fn passive_status_and_user_cli_link() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("state");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_furin"))
+            .env("HOME", home.path())
+            .env("FURIN_HOME", &state)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let result = run(&["status", "--json"]);
+    assert!(result.status.success());
+    let snapshot: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(snapshot["daemon"].is_null() && snapshot["sense"].is_null());
+    assert!(!state.exists());
+    let link = home.path().join(".local/bin/furin");
+    for _ in 0..2 {
+        assert!(run(&["cli", "install"]).status.success());
+        assert_eq!(
+            fs::canonicalize(&link).unwrap(),
+            fs::canonicalize(env!("CARGO_BIN_EXE_furin")).unwrap()
+        );
+    }
+    fs::remove_file(&link).unwrap();
+    fs::write(&link, b"existing command").unwrap();
+    assert!(!run(&["cli", "install"]).status.success());
+    assert_eq!(fs::read(link).unwrap(), b"existing command");
+}

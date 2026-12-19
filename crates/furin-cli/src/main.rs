@@ -82,6 +82,17 @@ enum Command {
         dir: Option<PathBuf>,
     },
     Doctor,
+    /// Inspect local services without starting them.
+    Status,
+    /// Install the CLI link in the current user’s local bin directory.
+    Cli {
+        #[command(subcommand)]
+        action: CliAction,
+    },
+}
+#[derive(Subcommand)]
+enum CliAction {
+    Install,
 }
 #[derive(Subcommand)]
 enum Extension {
@@ -392,6 +403,21 @@ impl furin_mcp::Backend for McpBackend {
         }
     }
 }
+fn host_registered() -> Result<bool> {
+    let manifest = std::fs::read(bridge::manifest()?)
+        .ok()
+        .and_then(|v| serde_json::from_slice::<Value>(&v).ok());
+    Ok(manifest.is_some_and(|v| {
+        v["name"] == "sh.furin.bridge"
+            && v["type"] == "stdio"
+            && v["path"]
+                .as_str()
+                .is_some_and(|s| std::path::Path::new(s).is_file())
+            && v["allowed_origins"]
+                .as_array()
+                .is_some_and(|v| !v.is_empty())
+    }))
+}
 async fn doctor(root: &std::path::Path) -> Result<Value> {
     use std::os::unix::fs::PermissionsExt;
     let daemon = daemon::call(root, "ping", json!({})).await?;
@@ -402,19 +428,7 @@ async fn doctor(root: &std::path::Path) -> Result<Value> {
     .await
     .ok()
     .and_then(Result::ok);
-    let manifest = std::fs::read(bridge::manifest()?)
-        .ok()
-        .and_then(|v| serde_json::from_slice::<Value>(&v).ok());
-    let host_valid = manifest.is_some_and(|v| {
-        v["name"] == "sh.furin.bridge"
-            && v["type"] == "stdio"
-            && v["path"]
-                .as_str()
-                .is_some_and(|s| std::path::Path::new(s).is_file())
-            && v["allowed_origins"]
-                .as_array()
-                .is_some_and(|v| !v.is_empty())
-    });
+    let host_valid = host_registered()?;
     let pid = format!("pid {}(", daemon["pid"]);
     let assertions = tokio::process::Command::new("/usr/bin/pmset")
         .args(["-g", "assertions"])
@@ -444,6 +458,21 @@ async fn execute(cmd: Command) -> Result<(Value, u8)> {
     };
     ensure!(root.is_absolute(), "expected absolute state directory");
     match cmd {
+        Command::Cli {
+            action: CliAction::Install,
+        } => return Ok((install::cli_link()?, 0)),
+        Command::Status => {
+            let budget = Duration::from_secs(2);
+            let (daemon, sense) = tokio::join!(
+                tokio::time::timeout(budget, daemon::call(&root, "status", json!({}))),
+                tokio::time::timeout(budget, furin_sense_client::sense("status", json!({})))
+            );
+            return Ok((
+                json!({"state_dir":root,"daemon":daemon.ok().and_then(Result::ok),
+                "sense":sense.ok().and_then(Result::ok),"chrome_host":host_registered()?}),
+                0,
+            ));
+        }
         Command::Mcp { action: None } => {
             furin_mcp::serve(McpBackend(root)).await?;
             return Ok((Value::Null, 0));

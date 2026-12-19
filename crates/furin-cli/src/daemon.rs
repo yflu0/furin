@@ -150,6 +150,7 @@ async fn rpc(db: &Db, http: &furin_probes::HttpClient, method: &str, p: Value) -
             let matched = History::default().observe(&c, &o, j.confirm, j.cooldown);
             Ok(json!({"matched":matched,"observation":o}))
         }
+        "status" => db.lock().unwrap().status(),
         "list" => Ok(json!(db.lock().unwrap().list()?)),
         "get" => db.lock().unwrap().get(job_id),
         "logs" => db.lock().unwrap().logs(job_id),
@@ -194,7 +195,7 @@ async fn dispatch(
     let method = method.unwrap();
     let response = if !matches!(
         method,
-        "ping" | "probe" | "watch" | "list" | "get" | "logs" | "cancel" | "purge"
+        "ping" | "status" | "probe" | "watch" | "list" | "get" | "logs" | "cancel" | "purge"
     ) {
         rpc_error(id, -32601, "unknown method")
     } else if request.get("params").is_some_and(|p| !p.is_object()) {

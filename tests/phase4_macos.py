@@ -341,6 +341,9 @@ def native(run):
 
 
 def installs(run):
+    run.env["XDG_CONFIG_HOME"] = str(run.path / ".config")
+    run.env["PI_CODING_AGENT_DIR"] = str(run.path / ".pi/agent")
+
     def check_twice(args):
         first = run.cli(*args)
         second = run.cli(*args)
@@ -350,7 +353,7 @@ def installs(run):
     assert all(f["changed"] for f in run.cli(*args, "--dry-run")["files"])
     assert not (run.path / ".claude").exists()
     first, second = check_twice(args)
-    assert len(first["files"]) == 3 and all(not f["changed"] for f in second["files"])
+    assert len(first["files"]) == 8 and all(not f["changed"] for f in second["files"])
     custom = run.cli("skill", "install", "--dir", run.path / "skills")
     assert (
         Path(custom["files"][0]["path"]).read_bytes()

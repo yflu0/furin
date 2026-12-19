@@ -271,6 +271,45 @@ impl Store {
             json!({"id":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"probe":r.get::<_,String>(2)?,"blocked_reason":r.get::<_,Option<String>>(5)?,"created_at":r.get::<_,i64>(3)?,"deadline":r.get::<_,i64>(4)?}),
         )
     }
+    /// A transient same-user view. Conditions stay in encrypted job specs on disk.
+    pub fn status(&self) -> Result<Value> {
+        let mut query = self.db.prepare(
+            "SELECT id,state,kind,created,deadline,json_extract(history,'$.blocked_reason')
+             FROM jobs WHERE state IN ('running','suspended') ORDER BY deadline,id",
+        )?;
+        let mut jobs = Vec::new();
+        for row in query.query_map([], Self::view)? {
+            let mut job = row?;
+            let id = job["id"].as_str().context("missing job id")?;
+            job["condition"] = json!(self
+                .spec(id)?
+                .condition
+                .chars()
+                .take(160)
+                .collect::<String>());
+            jobs.push(job);
+        }
+        let mut recent = self.db.prepare(
+            "SELECT id,job,kind,time FROM (
+             SELECT id,job,json_extract(payload,'$.kind') kind,json_extract(payload,'$.created_at') time FROM
+               (SELECT id,job,payload FROM events ORDER BY rowid DESC LIMIT 6)
+             UNION ALL
+             SELECT 'sample-' || seq,job,'observation',json_extract(sample,'$.at') FROM
+               (SELECT seq,job,sample FROM observations ORDER BY seq DESC LIMIT 6)
+             ) ORDER BY time DESC, id LIMIT 6",
+        )?;
+        let activity = recent
+            .query_map([], |r| {
+                Ok(json!({
+                    "id": r.get::<_, String>(0)?,
+                    "job": r.get::<_, String>(1)?,
+                    "kind": r.get::<_, String>(2)?,
+                    "time": r.get::<_, i64>(3)?,
+                }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!({"jobs":jobs,"activity":activity}))
+    }
     pub fn get(&self, id: &str) -> Result<Value> {
         let mut view = self
             .db

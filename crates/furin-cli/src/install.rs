@@ -14,41 +14,76 @@ const SKILL: &str = include_str!("../../../skills/furin/SKILL.md");
 
 #[derive(Subcommand)]
 pub enum SkillAction {
-    Install {
-        #[arg(long, value_enum, default_value = "agents")]
-        target: SkillTarget,
-        /// Skills directory. Overrides the target's standard skills root.
-        #[arg(long)]
-        dir: Option<PathBuf>,
-        #[arg(long)]
-        dry_run: bool,
-    },
+    Install(SkillOptions),
+    Status(SkillOptions),
+    Uninstall(SkillOptions),
 }
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(clap::Args)]
+pub struct SkillOptions {
+    #[arg(long, value_enum)]
+    target: Option<SkillTarget>,
+    /// Override the skills directory.
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    #[arg(long)]
+    dry_run: bool,
+}
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
 pub enum SkillTarget {
     Claude,
     Codex,
-    Agents,
+    Agy,
+    Pi,
+    Omp,
+    Opencode,
+    #[value(alias = "grok-build")]
+    Cursor,
+    #[value(alias = "agents")]
+    Other,
     All,
 }
 #[derive(Subcommand)]
 pub enum McpAction {
-    Install {
-        #[arg(long, value_enum, default_value = "json")]
-        target: McpTarget,
-        /// Override the client's configuration path.
-        #[arg(long)]
-        config: Option<PathBuf>,
-        #[arg(long)]
-        dry_run: bool,
-    },
+    Install(McpOptions),
+    Status(McpOptions),
+    Uninstall(McpOptions),
 }
-#[derive(Clone, Copy, ValueEnum, PartialEq)]
+#[derive(clap::Args)]
+pub struct McpOptions {
+    #[arg(long, value_enum)]
+    target: Option<McpTarget>,
+    /// Override the client configuration path.
+    #[arg(long)]
+    config: Option<PathBuf>,
+    #[arg(long)]
+    dry_run: bool,
+}
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
 pub enum McpTarget {
     Claude,
     Codex,
+    Agy,
+    Pi,
+    Omp,
+    Opencode,
+    #[value(alias = "grok-build")]
     Cursor,
+    #[value(alias = "agents")]
+    Other,
     Json,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Install,
+    Status,
+    Uninstall,
+}
+
+fn config_home(home: &Path) -> PathBuf {
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".config"))
 }
 
 fn home() -> Result<PathBuf> {
@@ -56,6 +91,30 @@ fn home() -> Result<PathBuf> {
         std::env::var_os("HOME").context("missing HOME")?,
     ))
 }
+pub fn cli_link() -> Result<Value> {
+    use std::os::unix::fs::symlink;
+    let dir = home()?.join(".local/bin");
+    fs::create_dir_all(&dir)?;
+    let target = std::env::current_exe()?.canonicalize()?;
+    let path = dir.join("furin");
+    match fs::read_link(&path) {
+        Ok(old) if old == target => {}
+        Ok(old) => {
+            ensure!(
+                old.ends_with("Furin.app/Contents/Resources/bin/furin"),
+                "existing link points to another program"
+            );
+            let staging = tempfile::tempdir_in(&dir)?;
+            let replacement = staging.path().join("furin");
+            symlink(target, &replacement)?;
+            fs::rename(replacement, &path)?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => symlink(target, &path)?,
+        Err(_) => bail!("existing CLI path is not a symbolic link"),
+    }
+    Ok(json!({"path":path}))
+}
+
 fn codex_home(home: &Path) -> PathBuf {
     std::env::var_os("CODEX_HOME")
         .map(PathBuf::from)
@@ -80,7 +139,6 @@ pub fn update(
     dry: bool,
     merge: impl FnOnce(Option<&[u8]>) -> Result<Vec<u8>>,
 ) -> Result<Value> {
-    use std::os::fd::AsRawFd;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -89,12 +147,7 @@ pub fn update(
         None
     } else {
         fs::create_dir_all(parent)?;
-        let guard = fs::File::open(parent)?;
-        ensure!(
-            unsafe { libc::flock(guard.as_raw_fd(), libc::LOCK_EX) } == 0,
-            "cannot lock installation directory"
-        );
-        Some(guard)
+        Some(lock_dir(parent)?)
     };
     let old = existing(path)?;
     let new = merge(old.as_deref())?;
@@ -123,127 +176,411 @@ pub fn owned_file(path: &Path, bytes: &[u8], dry: bool) -> Result<Value> {
     })
 }
 
-pub fn skill(
-    SkillAction::Install {
-        target,
-        dir,
-        dry_run,
-    }: SkillAction,
-) -> Result<Value> {
-    let roots = if let Some(path) = dir {
-        vec![path]
-    } else {
-        let home = home()?;
-        let claude = home.join(".claude/skills");
-        let codex = codex_home(&home).join("skills");
-        let agents = home.join(".agents/skills");
-        match target {
-            SkillTarget::Claude => vec![claude],
-            SkillTarget::Codex => vec![codex],
-            SkillTarget::Agents => vec![agents],
-            SkillTarget::All => vec![claude, codex, agents],
+impl SkillTarget {
+    const CLIENTS: [Self; 8] = [
+        Self::Claude,
+        Self::Codex,
+        Self::Agy,
+        Self::Pi,
+        Self::Omp,
+        Self::Opencode,
+        Self::Cursor,
+        Self::Other,
+    ];
+    fn root(self, h: &Path) -> PathBuf {
+        match self {
+            Self::Claude => h.join(".claude"),
+            Self::Codex => codex_home(h),
+            Self::Opencode => config_home(h).join("opencode"),
+            Self::Pi => std::env::var_os("PI_CODING_AGENT_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| h.join(".pi/agent")),
+            Self::Other => h.join(".agents"),
+            Self::Agy => h.join(".gemini/config"),
+            Self::Omp => h.join(".omp/agent"),
+            Self::Cursor => h.join(".cursor"),
+            Self::All => unreachable!(),
         }
-    };
-    let paths = roots
-        .iter()
-        .map(|s| s.join("furin/SKILL.md"))
-        .collect::<Vec<_>>();
-    // Detect conflicts across all requested targets before changing any.
-    for p in &paths {
-        owned_file(p, SKILL.as_bytes(), true)?;
     }
-    let files = paths
-        .iter()
-        .map(|p| owned_file(p, SKILL.as_bytes(), dry_run))
-        .collect::<Result<Vec<_>>>()?;
+    fn detected(self, h: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        if self.root(h).is_dir() {
+            return true;
+        }
+        let extra = match self {
+            Self::Claude => h.join(".claude.json").exists(),
+            Self::Agy => h.join(".gemini/antigravity").is_dir(),
+            Self::Omp => h.join(".omp").is_dir(),
+            Self::Cursor => {
+                h.join(".grok").is_dir()
+                    || Path::new("/Applications/Cursor.app").is_dir()
+                    || Path::new("/Applications/Grok Build.app").is_dir()
+            }
+            _ => false,
+        };
+        if self == Self::Other {
+            return false;
+        }
+        let command = label(self);
+        extra
+            || std::env::var_os("PATH").is_some_and(|path| {
+                std::env::split_paths(&path).any(|dir| {
+                    let executable = |name: &str| {
+                        fs::metadata(dir.join(name))
+                            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                    };
+                    executable(&command) || (self == Self::Cursor && executable("grok"))
+                })
+            })
+    }
+}
+
+fn label(target: impl ValueEnum) -> String {
+    target.to_possible_value().unwrap().get_name().into()
+}
+
+fn lock_dir(path: &Path) -> Result<fs::File> {
+    use std::os::fd::AsRawFd;
+    let guard = fs::File::open(path)?;
+    ensure!(
+        unsafe { libc::flock(guard.as_raw_fd(), libc::LOCK_EX) } == 0,
+        "cannot lock installation directory"
+    );
+    Ok(guard)
+}
+
+fn skill_state(directory: &Path) -> Result<&'static str> {
+    if let Ok(metadata) = fs::symlink_metadata(directory) {
+        ensure!(
+            metadata.is_dir(),
+            "expected directory at {}",
+            directory.display()
+        );
+    }
+    Ok(match existing(&directory.join("SKILL.md"))? {
+        Some(data) if data == SKILL.as_bytes() => "connected",
+        Some(_) => "conflict",
+        None => "disconnected",
+    })
+}
+
+pub fn skill(action: SkillAction) -> Result<Value> {
+    let (op, opts) = match action {
+        SkillAction::Install(o) => (Action::Install, o),
+        SkillAction::Status(o) => (Action::Status, o),
+        SkillAction::Uninstall(o) => (Action::Uninstall, o),
+    };
+    let h = home()?;
+    let default = if op == Action::Status {
+        SkillTarget::All
+    } else {
+        SkillTarget::Other
+    };
+    let target = opts.target.unwrap_or(default);
+    let targets = if target == SkillTarget::All {
+        &SkillTarget::CLIENTS[..]
+    } else {
+        std::slice::from_ref(&target)
+    };
+    if targets.len() > 1 && op != Action::Status {
+        for client in targets {
+            let root = opts
+                .dir
+                .clone()
+                .unwrap_or_else(|| client.root(&h).join("skills"));
+            ensure!(
+                skill_state(&root.join("furin"))? != "conflict",
+                "existing skill differs at {}",
+                root.display()
+            );
+        }
+    }
+    let mut files = Vec::new();
+    for &client in targets {
+        let base = client.root(&h);
+        let root = opts.dir.clone().unwrap_or_else(|| base.join("skills"));
+        let dir = root.join("furin");
+        let path = dir.join("SKILL.md");
+        if files.iter().any(|f: &Value| f["path"] == json!(path)) && op != Action::Status {
+            continue;
+        }
+        let detected = client.detected(&h);
+        let mut changed = false;
+        let state = if op == Action::Status {
+            skill_state(&dir).unwrap_or("conflict")
+        } else {
+            if op == Action::Install && !opts.dry_run {
+                fs::create_dir_all(&root)?;
+            }
+            let _lock = if root.exists() && !opts.dry_run {
+                Some(lock_dir(&root)?)
+            } else {
+                None
+            };
+            let state = skill_state(&dir)?;
+            ensure!(
+                state != "conflict",
+                "existing contents differ at {}",
+                path.display()
+            );
+            if op == Action::Install {
+                changed = owned_file(&path, SKILL.as_bytes(), opts.dry_run)?["changed"] == true;
+            } else if !opts.dry_run {
+                if state == "connected" {
+                    fs::remove_file(&path)?;
+                }
+                if dir.exists() && fs::read_dir(&dir)?.next().is_none() {
+                    fs::remove_dir(&dir)?;
+                }
+                changed = state == "connected";
+            } else {
+                changed = state == "connected";
+            }
+            if opts.dry_run {
+                state
+            } else {
+                skill_state(&dir)?
+            }
+        };
+        files.push(json!({"target":label(client),"path":path,"status":state,"detected":detected,"changed":changed,"dry_run":opts.dry_run}));
+    }
     Ok(json!({"files":files}))
 }
 
-fn merge_json(old: Option<&[u8]>, entry: &Value) -> Result<Vec<u8>> {
-    let mut doc = match old {
+impl McpTarget {
+    const CLIENTS: [Self; 8] = [
+        Self::Claude,
+        Self::Codex,
+        Self::Agy,
+        Self::Pi,
+        Self::Omp,
+        Self::Opencode,
+        Self::Cursor,
+        Self::Other,
+    ];
+    fn client(self) -> Option<SkillTarget> {
+        Some(match self {
+            Self::Claude => SkillTarget::Claude,
+            Self::Codex => SkillTarget::Codex,
+            Self::Agy => SkillTarget::Agy,
+            Self::Pi => SkillTarget::Pi,
+            Self::Omp => SkillTarget::Omp,
+            Self::Opencode => SkillTarget::Opencode,
+            Self::Cursor => SkillTarget::Cursor,
+            Self::Other => SkillTarget::Other,
+            Self::Json => return None,
+        })
+    }
+    fn path(self, h: &Path) -> PathBuf {
+        match self {
+            Self::Claude => h.join(".claude.json"),
+            Self::Codex => codex_home(h).join("config.toml"),
+            Self::Cursor => h.join(".cursor/mcp.json"),
+            Self::Agy => h.join(".gemini/config/mcp_config.json"),
+            Self::Omp => h.join(".omp/agent/mcp.json"),
+            Self::Opencode => {
+                if let Some(path) = std::env::var_os("OPENCODE_CONFIG") {
+                    return PathBuf::from(path);
+                }
+                let dir = config_home(h).join("opencode");
+                let jsonc = dir.join("opencode.jsonc");
+                if jsonc.exists() {
+                    jsonc
+                } else {
+                    dir.join("opencode.json")
+                }
+            }
+            Self::Other | Self::Pi | Self::Json => unreachable!(),
+        }
+    }
+}
+
+// A conflicting entry may contain user options. Keep it intact on both install and uninstall.
+fn json_edit(
+    old: Option<&[u8]>,
+    key: &str,
+    entry: &Value,
+    op: Action,
+) -> Result<(&'static str, Vec<u8>)> {
+    let original = old.unwrap_or_default();
+    let mut doc: Value = match old {
         Some(v) => serde_json::from_slice(v).context("invalid JSON configuration")?,
         None => json!({}),
     };
-    let servers = doc
+    let obj = doc
         .as_object_mut()
-        .context("expected configuration object")?
-        .entry("mcpServers")
+        .context("expected configuration object")?;
+    let current = obj
+        .get(key)
+        .map(|v| v.as_object().context("expected MCP server object"))
+        .transpose()?
+        .and_then(|s| s.get("furin"));
+    let state = match current {
+        Some(v) if v == entry => "connected",
+        Some(_) => "conflict",
+        None => "disconnected",
+    };
+    if op == Action::Status {
+        return Ok((state, vec![]));
+    }
+    ensure!(
+        state != "conflict",
+        "existing furin MCP configuration differs"
+    );
+    if (op == Action::Install) == (state == "connected") {
+        return Ok((state, original.to_vec()));
+    }
+    let servers = obj
+        .entry(key)
         .or_insert_with(|| json!({}))
         .as_object_mut()
-        .context("expected mcpServers object")?;
-    if let Some(current) = servers.get("furin") {
-        ensure!(current == entry, "existing furin MCP configuration differs");
-        return Ok(old.unwrap().to_vec());
+        .unwrap();
+    if op == Action::Install {
+        servers.insert("furin".into(), entry.clone());
+    } else {
+        servers.remove("furin");
     }
-    servers.insert("furin".into(), entry.clone());
     let mut bytes = serde_json::to_vec_pretty(&doc)?;
     bytes.push(b'\n');
-    Ok(bytes)
+    Ok((state, bytes))
 }
-fn merge_toml(old: Option<&[u8]>, command: &str) -> Result<Vec<u8>> {
-    let text = std::str::from_utf8(old.unwrap_or_default())?;
-    let mut doc = text
+
+fn toml_edit_config(
+    old: Option<&[u8]>,
+    command: &str,
+    op: Action,
+) -> Result<(&'static str, Vec<u8>)> {
+    let original = old.unwrap_or_default();
+    let mut doc = std::str::from_utf8(original)?
         .parse::<DocumentMut>()
         .context("invalid TOML configuration")?;
+    let current = doc
+        .get("mcp_servers")
+        .map(|i| i.as_table_like().context("expected mcp_servers table"))
+        .transpose()?
+        .and_then(|t| t.get("furin"));
+    let state = match current {
+        None => "disconnected",
+        Some(i)
+            if i.as_table_like().is_some_and(|t| {
+                t.len() == 2
+                    && t.get("command").and_then(Item::as_str) == Some(command)
+                    && t.get("args").and_then(Item::as_array).is_some_and(|a| {
+                        a.len() == 1 && a.get(0).and_then(|v| v.as_str()) == Some("mcp")
+                    })
+            }) =>
+        {
+            "connected"
+        }
+        Some(_) => "conflict",
+    };
+    if op == Action::Status {
+        return Ok((state, vec![]));
+    }
+    ensure!(
+        state != "conflict",
+        "existing furin MCP configuration differs"
+    );
+    if (op == Action::Install) == (state == "connected") {
+        return Ok((state, original.to_vec()));
+    }
     let servers = doc
         .entry("mcp_servers")
         .or_insert_with(|| Item::Table(Table::new()))
         .as_table_like_mut()
-        .context("expected mcp_servers table")?;
-    if let Some(current) = servers.get("furin") {
-        let t = current
-            .as_table_like()
-            .context("expected furin MCP table")?;
-        ensure!(
-            t.get("command").and_then(Item::as_str) == Some(command)
-                && t.get("args").and_then(Item::as_array).is_some_and(
-                    |a| a.len() == 1 && a.get(0).and_then(|v| v.as_str()) == Some("mcp")
-                ),
-            "existing furin MCP configuration differs"
-        );
-        return Ok(text.as_bytes().to_vec());
+        .unwrap();
+    if op == Action::Install {
+        let mut t = Table::new();
+        t["command"] = toml_edit::value(command);
+        let mut args = Array::new();
+        args.push("mcp");
+        t["args"] = toml_edit::value(args);
+        servers.insert("furin", Item::Table(t));
+    } else {
+        servers.remove("furin");
     }
-    let mut t = Table::new();
-    t["command"] = toml_edit::value(command);
-    let mut args = Array::new();
-    args.push("mcp");
-    t["args"] = toml_edit::value(args);
-    servers.insert("furin", Item::Table(t));
-    Ok(doc.to_string().into_bytes())
+    Ok((state, doc.to_string().into_bytes()))
 }
 
-pub fn mcp(
-    McpAction::Install {
-        target,
-        config,
-        dry_run,
-    }: McpAction,
-) -> Result<Value> {
+pub fn mcp(action: McpAction) -> Result<Value> {
+    let (op, opts) = match action {
+        McpAction::Install(o) => (Action::Install, o),
+        McpAction::Status(o) => (Action::Status, o),
+        McpAction::Uninstall(o) => (Action::Uninstall, o),
+    };
     let exe = std::env::current_exe()?;
     let command = exe.to_str().context("invalid executable path")?;
-    let entry = json!({"command":command,"args":["mcp"]});
-    if target == McpTarget::Json && config.is_none() {
-        return Ok(json!({"mcpServers":{"furin":entry}}));
-    }
-    let path = match config {
-        Some(p) => p,
-        None => {
-            let h = home()?;
-            match target {
-                McpTarget::Claude => h.join(".claude.json"),
-                McpTarget::Cursor => h.join(".cursor/mcp.json"),
-                McpTarget::Codex => codex_home(&h).join("config.toml"),
-                McpTarget::Json => bail!("missing config path"),
-            }
-        }
+    let standard = json!({"command":command,"args":["mcp"]});
+    let fallback = McpTarget::Json;
+    let targets = match opts.target.as_ref() {
+        Some(t) => std::slice::from_ref(t),
+        None if op == Action::Status => &McpTarget::CLIENTS[..],
+        None => std::slice::from_ref(&fallback),
     };
-    update(&path, dry_run, |old| {
-        if target == McpTarget::Codex {
-            merge_toml(old, command)
-        } else {
-            merge_json(old, &entry)
+    let h = home()?;
+    let mut files = Vec::new();
+    for &client in targets {
+        if client == McpTarget::Json && opts.config.is_none() {
+            ensure!(op == Action::Install, "select a client or pass --config");
+            return Ok(json!({"mcpServers":{"furin":standard}}));
         }
-    })
+        let detected = client.client().is_some_and(|c| c.detected(&h));
+        if matches!(client, McpTarget::Pi | McpTarget::Other) {
+            let result = json!({"target":label(client),"path":"","detected":detected,"changed":false,
+                "status":"manual","snippet":{"mcpServers":{"furin":standard}}});
+            if op != Action::Status {
+                return Ok(result);
+            }
+            files.push(result);
+            continue;
+        }
+        let path = opts.config.clone().unwrap_or_else(|| client.path(&h));
+        let (key, entry) = if client == McpTarget::Opencode {
+            (
+                "mcp",
+                json!({"type":"local","command":[command,"mcp"],"enabled":true}),
+            )
+        } else {
+            ("mcpServers", standard.clone())
+        };
+        let edit = |old: Option<&[u8]>, op| {
+            if client == McpTarget::Codex {
+                toml_edit_config(old, command, op)
+            } else {
+                json_edit(old, key, &entry, op)
+            }
+        };
+        let contents = existing(&path);
+        let manual = client == McpTarget::Opencode
+            && (path.extension().is_some_and(|e| e == "jsonc")
+                || contents
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_deref)
+                    .is_some_and(|b| serde_json::from_slice::<Value>(b).is_err()));
+        let mut info =
+            json!({"target":label(client),"path":path,"detected":detected,"changed":false});
+        if manual {
+            info["status"] = json!("manual");
+            info["snippet"] = json!({key:{"furin":entry}});
+        } else if op == Action::Status {
+            info["status"] = json!(contents
+                .and_then(|old| edit(old.as_deref(), op))
+                .map(|r| r.0)
+                .unwrap_or("conflict"));
+        } else if op == Action::Uninstall && contents?.is_none() {
+            info["status"] = json!("disconnected");
+        } else {
+            let result = update(&path, opts.dry_run, |old| Ok(edit(old, op)?.1))?;
+            info["changed"] = result["changed"].clone();
+            info["dry_run"] = json!(opts.dry_run);
+        }
+        if op != Action::Status {
+            return Ok(info);
+        }
+        files.push(info);
+    }
+    Ok(json!({"files":files}))
 }
 
 #[cfg(test)]
@@ -260,7 +597,13 @@ mod tests {
         ] {
             fs::write(&path, original).unwrap();
             let result = update(&path, false, |old| {
-                merge_json(old, &json!({"command":"furin","args":["mcp"]}))
+                Ok(json_edit(
+                    old,
+                    "mcpServers",
+                    &json!({"command":"furin","args":["mcp"]}),
+                    Action::Install,
+                )?
+                .1)
             });
             assert!(result.is_err());
             assert_eq!(fs::read_to_string(&path).unwrap(), original);
@@ -270,10 +613,17 @@ mod tests {
     #[test]
     fn toml_merge_preserves_comments_and_other_servers() {
         let text = "# custom configuration\n[mcp_servers.example]\ncommand = 'example'\n";
-        let merged = merge_toml(Some(text.as_bytes()), "furin").unwrap();
+        let merged = toml_edit_config(Some(text.as_bytes()), "furin", Action::Install)
+            .unwrap()
+            .1;
         assert!(std::str::from_utf8(&merged).unwrap().contains(text));
-        assert_eq!(merge_toml(Some(&merged), "furin").unwrap(), merged);
-        assert!(merge_toml(Some(&merged), "different").is_err());
+        assert_eq!(
+            toml_edit_config(Some(&merged), "furin", Action::Install)
+                .unwrap()
+                .1,
+            merged
+        );
+        assert!(toml_edit_config(Some(&merged), "different", Action::Install).is_err());
     }
 
     #[test]
