@@ -17,10 +17,15 @@ enum InterfaceLanguage: String, CaseIterable {
     Self.tables[identifier()]?.localizedString(forKey: key, value: key, table: "Localizable") ?? key
   }
   private static let tables: [String: Bundle] = {
+    // The packaged app contains the tables directly. SwiftPM puts them in a resource bundle.
+    let resources: Bundle = Bundle.main.bundleIdentifier == "sh.furin.app" ? .main : .module
     var result: [String: Bundle] = [:]
-    for id in ["en", "zh-Hans"] {
-      let path = Bundle.main.path(forResource: id, ofType: "lproj") ?? Bundle.module.path(forResource: id, ofType: "lproj")
-      if let path { result[id] = Bundle(path: path) }
+    for language in [Self.english, .simplifiedChinese] {
+      // SwiftPM's native build system lowercases localization directory names.
+      guard let name = resources.localizations.first(where: {
+        $0.caseInsensitiveCompare(language.rawValue) == .orderedSame
+      }), let directory = resources.resourceURL?.appendingPathComponent(name + ".lproj") else { continue }
+      result[language.rawValue] = Bundle(url: directory)
     }
     return result
   }()

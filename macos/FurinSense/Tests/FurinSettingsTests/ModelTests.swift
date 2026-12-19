@@ -36,6 +36,7 @@ import Testing
   #expect(InterfaceLanguage.system.identifier(preferred: ["de-DE"]) == "en")
   #expect(InterfaceLanguage.english.identifier(preferred: ["zh-CN"]) == "en")
   #expect(InterfaceLanguage.simplifiedChinese.text("Run Setup Guide") == "重新打开新手引导")
+  #expect(InterfaceLanguage.english.text("Run Setup Guide") == "Run Setup Guide")
 }
 
 // The GUI delegates parsing to its bundled CLI. Exercise the same JSON response

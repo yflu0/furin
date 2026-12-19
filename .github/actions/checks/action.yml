@@ -41,6 +41,8 @@ runs:
     - name: Swift tests
       shell: bash
       working-directory: macos/FurinSense
+      env:
+        FURIN_TEST_CLI: ${{ github.workspace }}/target/debug/furin
       run: swift test
     - name: Repository privacy
       shell: bash
