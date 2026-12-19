@@ -37,7 +37,7 @@ struct SettingsWindow: View {
               HStack {
                 Text(t(model.page.rawValue)).font(.system(size: 24, weight: .semibold))
                 Spacer()
-                Button { Task { await refresh() } } label: { Label(t("Refresh"), systemImage: "arrow.clockwise") }
+                Button { Task { await refresh(permissions: true) } } label: { Label(t("Refresh"), systemImage: "arrow.clockwise") }
                   .disabled(model.refreshing)
                 Button { model.guideStep = 0 } label: { Label(t("Setup guide"), systemImage: "book") }
               }.padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 22)
@@ -96,8 +96,8 @@ struct SettingsWindow: View {
       }
     }
   }
-  private func refresh() async {
-    await model.refresh()
+  private func refresh(permissions: Bool = false) async {
+    if permissions { await model.refreshPermissions() } else { await model.refresh() }
     await model.refreshIntegrations()
     if model.page == .settings || model.guideStep != nil { await model.refreshServices() }
   }
@@ -225,6 +225,10 @@ struct SettingsWindow: View {
   private var permissions: some View {
     VStack(alignment: .leading, spacing: 0) {
       permission("Screen Recording", model.screenGranted, "Privacy_ScreenCapture")
+      if !model.screenGranted {
+        Text(t("If access is already on after an upgrade, remove the old app with −, add this copy with +, then click Refresh."))
+          .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
+      }
       Hairline()
       permission("Accessibility", model.axGranted, "Privacy_Accessibility")
     }
@@ -366,6 +370,7 @@ struct SettingsWindow: View {
       HStack {
         Text("\(step+1) / 5").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
         Spacer()
+        Button(t("Refresh")) { Task { await refresh(permissions: true) } }.disabled(model.refreshing)
         Button(t("Skip")) { model.finishGuide() }
       }
       Text(t(steps[step])).font(.largeTitle.weight(.semibold))

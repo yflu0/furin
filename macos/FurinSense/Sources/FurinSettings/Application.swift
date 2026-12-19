@@ -68,8 +68,8 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     return row
   }
   private func updateHeadline() { headline.title = model.menuStatus }
-  func menuWillOpen(_ menu: NSMenu) { updateHeadline(); refreshStatus() }
-  @objc private func refreshStatus() { Task { await model.refresh(); updateHeadline() } }
+  func menuWillOpen(_ menu: NSMenu) { Task { await model.refresh(); updateHeadline() } }
+  @objc private func refreshStatus() { Task { await model.refreshPermissions(); updateHeadline() } }
   @objc private func logs() { if !model.showData() { show() } }
   @objc private func quitApp() { NSApp.terminate(nil) }
   @objc private func show() {
@@ -104,6 +104,14 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
         if model.guideStep != nil || model.page == .settings { await model.refreshServices() }
         do { try await Task.sleep(for: .seconds(5)) } catch { return }
       }
+    }
+  }
+  private var returnedFromBackground = false
+  func applicationDidResignActive(_ notification: Notification) { returnedFromBackground = true }
+  func applicationDidBecomeActive(_ notification: Notification) {
+    if returnedFromBackground, window?.isVisible == true {
+      returnedFromBackground = false
+      Task { await model.refreshPermissions() }
     }
   }
   func windowWillClose(_ notification: Notification) { polling?.cancel() }

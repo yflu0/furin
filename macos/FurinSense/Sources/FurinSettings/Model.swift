@@ -180,6 +180,26 @@ final class SettingsModel: ObservableObject {
     screenGranted = snapshot?.sense?.screenRecording ?? CGPreflightScreenCaptureAccess()
     axGranted = snapshot?.sense?.accessibility ?? AXIsProcessTrusted()
   }
+  private var lastPermissionRefresh: ContinuousClock.Instant?
+  private var renewingPermissions = false
+  func refreshPermissions() async {
+    guard !renewingPermissions else { return }
+    renewingPermissions = true
+    defer { renewingPermissions = false }
+    await refresh()
+    guard snapshot?.sense?.screenRecording == false else { return }
+    let now = ContinuousClock.now
+    if let lastPermissionRefresh, now - lastPermissionRefresh < .seconds(10) { return }
+    lastPermissionRefresh = now
+    do {
+      _ = try await LocalCLI.run(["service", "refresh-permissions"])
+      await refresh()
+    } catch {
+      feedback = "Could not refresh permissions."
+      failureDetails = error.localizedDescription
+    }
+  }
+
   func refreshServices() async {
     do {
       agents = try decode(AgentState.self, await LocalCLI.run(["service", "status"]))

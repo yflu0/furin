@@ -40,6 +40,9 @@ pub async fn manage(root: &Path, action: Service, dir: Option<&Path>) -> Result<
         root.to_owned()
     };
     let sense = manage_one(&state, &home, &directory, action, "sense", &suffix).await?;
+    if matches!(action, Service::RefreshPermissions) {
+        return Ok(sense);
+    }
     let mut daemon = manage_one(&state, &home, &directory, action, "daemon", &suffix).await?;
     daemon["sense"] = sense;
     daemon["state_dir"] = json!(state);
@@ -149,6 +152,33 @@ async fn manage_one(
         }
     }
     match action {
+        Service::RefreshPermissions => {
+            ensure!(
+                role == "sense" && installed && loaded,
+                "sense LaunchAgent is not installed and running"
+            );
+            let socket = root.join("sense.sock");
+            let status = furin_sense_client::call(&socket, "status", json!({})).await?;
+            if status["screen_recording"] == false {
+                ensure!(
+                    launch(&["kickstart", "-k", &label]).await?,
+                    "could not restart sense LaunchAgent"
+                );
+                return tokio::time::timeout(Duration::from_secs(8), async {
+                    loop {
+                        if let Ok(status) =
+                            furin_sense_client::call(&socket, "status", json!({})).await
+                        {
+                            return json!({"restarted":true,"permissions":status});
+                        }
+                        tokio::time::sleep(Duration::from_millis(120)).await;
+                    }
+                })
+                .await
+                .context("restarted helper did not become ready");
+            }
+            Ok(json!({"restarted":false,"permissions":status}))
+        }
         Service::Status => {
             Ok(json!({"label":name,"path":path,"installed":path.exists(),"loaded":loaded}))
         }

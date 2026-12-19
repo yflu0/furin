@@ -129,3 +129,5 @@
 "Open in Finder" = "Open in Finder";
 "License" = "License";
 "Repository" = "Repository";
+"Could not refresh permissions." = "Could not refresh permissions.";
+"If access is already on after an upgrade, remove the old app with −, add this copy with +, then click Refresh." = "If access is already on after an upgrade, remove the old app with −, add this copy with +, then click Refresh.";

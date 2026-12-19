@@ -106,6 +106,8 @@ enum Extension {
 }
 #[derive(Clone, Copy, ValueEnum)]
 enum Service {
+    /// Refresh a running sense helper after changing screen capture permission.
+    RefreshPermissions,
     Install,
     Uninstall,
     Status,
