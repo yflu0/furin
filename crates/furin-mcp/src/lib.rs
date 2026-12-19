@@ -239,7 +239,11 @@ impl<B: Backend> Server<B> {
         result(
             async {
                 let mut job = p.schedule.job(86_400_000)?;
-                job.wake = p.wake;
+                job.wake = p
+                    .wake
+                    .into_iter()
+                    .map(furin_core::routing::resolve)
+                    .collect::<Result<Vec<_>>>()?;
                 job.repeat = p.repeat;
                 job.cooldown = p.cooldown_ms.unwrap_or(0).into();
                 job.context = p.context;

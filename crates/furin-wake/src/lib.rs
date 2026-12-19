@@ -1,6 +1,6 @@
 //! Outbox transports. Only the operator's configuration selects executable arguments.
 use anyhow::{ensure, Result};
-use furin_core::{process::run, Event, Wake};
+use furin_core::{process::run_wake, Event, Wake};
 use hmac::{Hmac, Mac};
 use reqwest::Client;
 use sha2::Sha256;
@@ -8,6 +8,25 @@ use std::{path::Path, time::Duration};
 
 pub fn validate(w: &Wake) -> Result<()> {
     match w {
+        Wake::Auto => anyhow::bail!("automatic target must be resolved by the submitting client"),
+        Wake::Paseo { session } | Wake::Orca { session, .. } => {
+            ensure!(
+                !session.is_empty()
+                    && !session.starts_with('-')
+                    && !session.chars().any(char::is_control),
+                "invalid session ID"
+            );
+            if let Wake::Orca {
+                environment: Some(env),
+                ..
+            } = w
+            {
+                ensure!(
+                    !env.is_empty() && !env.starts_with('-'),
+                    "invalid environment"
+                );
+            }
+        }
         Wake::Webhook { url, .. } => {
             let url =
                 reqwest::Url::parse(url).map_err(|_| anyhow::anyhow!("invalid webhook URL"))?;
@@ -67,7 +86,7 @@ fn agent_args(program: &str, session: &str, message: &str) -> Result<Vec<String>
 }
 
 async fn exec(argv: &[String], cwd: &Path, input: &[u8]) -> Result<()> {
-    let (status, _, _) = run(argv, cwd, input).await?;
+    let (status, _, _) = run_wake(argv, cwd, input).await?;
     ensure!(status.success(), "adapter exited unsuccessfully");
     Ok(())
 }
@@ -79,6 +98,42 @@ pub async fn deliver(http: &Client, w: &Wake, event: &Event) -> Result<()> {
 
 async fn send(http: &Client, target: &Wake, event: &Event) -> Result<()> {
     match target {
+        Wake::Auto => anyhow::bail!("unresolved automatic wake"),
+        Wake::Orca {
+            session,
+            command,
+            environment,
+        } => {
+            let exe = command
+                .as_deref()
+                .unwrap_or(Path::new("orca"))
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("invalid executable path"))?;
+            let mut args = vec![
+                exe.into(),
+                "agent".into(),
+                "send".into(),
+                session.clone(),
+                prompt(event)?,
+            ];
+            if let Some(env) = environment {
+                args.extend(["--environment".into(), env.clone()]);
+            }
+            exec(&args, Path::new("/"), &[]).await?
+        }
+        Wake::Paseo { session } => {
+            exec(
+                &[
+                    "paseo".into(),
+                    "send".into(),
+                    session.clone(),
+                    prompt(event)?,
+                ],
+                Path::new("/"),
+                &[],
+            )
+            .await?
+        }
         Wake::Webhook { .. } | Wake::Shell { .. } => {
             let mut envelope = serde_json::to_value(event)?;
             envelope["result"] = frame(&event.result).into();

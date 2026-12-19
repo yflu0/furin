@@ -77,9 +77,10 @@ async fn manage_one(
     let label = format!("{domain}/{name}");
     let loaded = launch(&["print", &label]).await?;
     let installed = path.try_exists()?;
+    let mut reload = false;
     if installed && !matches!(action, Service::Status) {
         let bytes = crate::install::existing(&path)?.context("missing LaunchAgent plist")?;
-        let plist = Plist::from_reader(std::io::Cursor::new(bytes))?;
+        let plist = Plist::from_reader(std::io::Cursor::new(&bytes))?;
         let config = plist
             .as_dictionary()
             .context("expected LaunchAgent dictionary")?;
@@ -100,6 +101,52 @@ async fn manage_one(
             "existing LaunchAgent configuration differs at {}",
             path.display()
         );
+        if matches!(action, Service::Install) {
+            let mut updated = plist.clone();
+            let env = updated
+                .as_dictionary_mut()
+                .unwrap()
+                .get_mut("EnvironmentVariables")
+                .unwrap()
+                .as_dictionary_mut()
+                .unwrap();
+            let current = furin_core::process::tool_path()?;
+            let mut dirs: Vec<_> = std::env::split_paths(&current).collect();
+            if let Some(old) = env.get("PATH").and_then(Plist::as_string) {
+                for dir in std::env::split_paths(old) {
+                    if dir.is_absolute() && !dirs.contains(&dir) {
+                        dirs.push(dir);
+                    }
+                }
+            }
+            let path_value = std::env::join_paths(dirs)?
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("invalid PATH"))?;
+            if env.get("PATH").and_then(Plist::as_string) != Some(&path_value) {
+                env.insert("PATH".into(), path_value.into());
+                let mut replacement = Vec::new();
+                updated.to_writer_xml(&mut replacement)?;
+                if loaded {
+                    ensure!(
+                        launch(&[
+                            "bootout",
+                            &domain,
+                            path.to_str().context("invalid plist path")?
+                        ])
+                        .await?,
+                        "launchctl reload failed"
+                    );
+                }
+                crate::install::update(&path, false, |old| {
+                    ensure!(
+                        old == Some(bytes.as_slice()),
+                        "LaunchAgent was concurrently modified"
+                    );
+                    Ok(replacement)
+                })?;
+                reload = loaded;
+            }
+        }
     }
     match action {
         Service::Status => {
@@ -124,7 +171,7 @@ async fn manage_one(
             Ok(json!({"label":name,"path":path,"installed":false}))
         }
         Service::Install => {
-            if loaded {
+            if loaded && !reload {
                 ensure!(
                     path.is_file(),
                     "service label already loaded from another location"
@@ -161,7 +208,10 @@ async fn manage_one(
             );
             env.insert(
                 "PATH".into(),
-                std::env::var("PATH").unwrap_or_default().into(),
+                furin_core::process::tool_path()?
+                    .into_string()
+                    .map_err(|_| anyhow::anyhow!("invalid PATH"))?
+                    .into(),
             );
             if !is_sense {
                 if let Ok(profile) = std::env::var("FURIN_CDP_PROFILE") {

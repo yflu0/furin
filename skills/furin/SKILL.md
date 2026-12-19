@@ -60,10 +60,15 @@ furin wait browser --cdp auto --url-match '/build$' --fetch /state \
 
 ## Returning to the originating session
 
+For a watch submitted inside an orchestrator, use `--wake auto` or its native destination. Auto resolves the submitting process environment immediately, in order: `ORCA_AGENT_SESSION_ID`, `PASEO_AGENT_ID`, `TMUX_PANE`, then a standalone `CODEX_THREAD_ID`. The MCP equivalent is `"wake":[{"kind":"auto"}]`. An MCP server must inherit the owning session environment. If resolution fails, select an explicit destination.
+
+Use `orca:<session-id>` in Orca and `paseo:<agent-id>` in Paseo. Furin retains the submitting Orca CLI override and optional non-local environment for delivery. In Herdr, use the owning tmux pane or a documented outer CLI via `shell:`. In T3 Code and desktop IDEs without an external wake API, use `furin wait` for short tasks or a notification, webhook or configured shell callback for long tasks. Starting a separate bare Claude or Codex process for a managed session can conflict with its UI.
+
+
 Record the session identifier and working directory when submitting the watch. In Claude Code, read the current session ID from `/status` or the hook input's `session_id`. In Codex, use the current thread's `CODEX_THREAD_ID` when supplied by the runtime. For OpenCode use the active session ID shown by the client. For Pi use the current session file shown by `/session`. For tmux, `TMUX_PANE` is the current pane ID (for example `%3`). Check that the value belongs to the intended session before submitting. If no session ID is available, choose an operator-provided webhook or notification destination.
 
 ```sh
-furin watch fs build/result.json --until 'exists()' --timeout 2h --wake "codex:${CODEX_THREAD_ID:?}" --cwd "$PWD"
+furin watch fs build/result.json --until 'exists()' --timeout 2h --wake auto --cwd "$PWD"
 furin watch fs build/result.json --until 'exists()' --timeout 2h --wake "tmux:${TMUX_PANE:?}"
 ```
 

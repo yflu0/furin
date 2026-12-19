@@ -281,12 +281,9 @@ impl Store {
         for row in query.query_map([], Self::view)? {
             let mut job = row?;
             let id = job["id"].as_str().context("missing job id")?;
-            job["condition"] = json!(self
-                .spec(id)?
-                .condition
-                .chars()
-                .take(160)
-                .collect::<String>());
+            let spec = self.spec(id)?;
+            job["condition"] = json!(spec.condition.chars().take(160).collect::<String>());
+            job["target"] = json!(spec.probe.display_target());
             jobs.push(job);
         }
         let mut recent = self.db.prepare(
@@ -298,7 +295,7 @@ impl Store {
                (SELECT seq,job,sample FROM observations ORDER BY seq DESC LIMIT 6)
              ) ORDER BY time DESC, id LIMIT 6",
         )?;
-        let activity = recent
+        let mut activity = recent
             .query_map([], |r| {
                 Ok(json!({
                     "id": r.get::<_, String>(0)?,
@@ -308,7 +305,21 @@ impl Store {
                 }))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(json!({"jobs":jobs,"activity":activity}))
+        for row in &mut activity {
+            if let Some(id) = row["job"].as_str() {
+                let spec = self.spec(id)?;
+                row["target"] = json!(spec.probe.display_target());
+                row["summary"] = json!(spec.probe.kind());
+            }
+        }
+        let matches: i64 = self.db.query_row(
+            "SELECT count(*) FROM events WHERE json_extract(payload,'$.kind')='matched'",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(
+            json!({"jobs":jobs,"activity":activity,"matches":matches,"pid":std::process::id(),"version":env!("CARGO_PKG_VERSION")}),
+        )
     }
     pub fn get(&self, id: &str) -> Result<Value> {
         let mut view = self

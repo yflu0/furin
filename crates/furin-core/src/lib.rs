@@ -2,6 +2,7 @@
 pub mod condition;
 pub mod power;
 pub mod process;
+pub mod routing;
 pub mod scheduler;
 pub mod store;
 mod vault;
@@ -91,6 +92,35 @@ pub enum BrowserRead {
     CaptureResponse(String),
 }
 impl ProbeSpec {
+    /// Operator-facing identity. Exclude HTTP credentials, queries and command arguments.
+    pub fn display_target(&self) -> String {
+        let target = match self {
+            Self::Http { url, .. } => url
+                .split_once("://")
+                .map(|(_, rest)| {
+                    rest.split(['/', '?', '#'])
+                        .next()
+                        .unwrap_or("")
+                        .rsplit('@')
+                        .next()
+                        .unwrap_or("")
+                })
+                .unwrap_or("HTTP")
+                .to_owned(),
+            Self::Cmd { argv, .. } => argv.first().cloned().unwrap_or_default(),
+            Self::Fs { path, .. } => path.display().to_string(),
+            Self::Proc { pid, name } => name
+                .clone()
+                .unwrap_or_else(|| format!("PID {}", pid.unwrap_or_default())),
+            Self::Browser { tab, .. } => tab.target_id.clone().unwrap_or_else(|| "Chrome".into()),
+            Self::Visual { window } | Self::Ax { window } => window
+                .bundle_id
+                .clone()
+                .unwrap_or_else(|| format!("#{}", window.window_id.unwrap_or_default())),
+        };
+        target.chars().take(160).collect()
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Visual { .. } => "visual",
@@ -107,6 +137,15 @@ impl ProbeSpec {
 #[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Wake {
+    Auto,
+    Orca {
+        session: String,
+        command: Option<PathBuf>,
+        environment: Option<String>,
+    },
+    Paseo {
+        session: String,
+    },
     Webhook {
         url: String,
         key: Option<String>,

@@ -331,7 +331,16 @@ impl WatchArgs {
         let mut wake = vec![];
         for w in self.wake {
             let (kind, target) = w.split_once(':').unwrap_or((&w, ""));
-            wake.push(match kind {
+            wake.push(furin_core::routing::resolve(match kind {
+                "auto" if w == "auto" => Wake::Auto,
+                "orca" => Wake::Orca {
+                    session: target.into(),
+                    command: None,
+                    environment: None,
+                },
+                "paseo" => Wake::Paseo {
+                    session: target.into(),
+                },
                 "notify" if target.is_empty() => Wake::Notify,
                 "webhook" => Wake::Webhook {
                     url: target.into(),
@@ -355,7 +364,7 @@ impl WatchArgs {
                     cwd: cwd.clone(),
                 },
                 _ => bail!("unknown wake target"),
-            });
+            })?);
         }
         let j = Job {
             context: self.context,

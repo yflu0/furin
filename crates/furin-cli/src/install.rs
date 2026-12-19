@@ -249,6 +249,13 @@ fn lock_dir(path: &Path) -> Result<fs::File> {
     Ok(guard)
 }
 
+// Recognize the unmodified skill shipped with the previous desktop image.
+fn owned_skill(bytes: &[u8]) -> bool {
+    bytes == SKILL.as_bytes()
+        || furin_core::fingerprint(bytes)
+            == "ab1acaa3cdd96b739ff8383f517170fd593174138dcaf5a41b50697ec6296352"
+}
+
 fn skill_state(directory: &Path) -> Result<&'static str> {
     if let Ok(metadata) = fs::symlink_metadata(directory) {
         ensure!(
@@ -258,7 +265,7 @@ fn skill_state(directory: &Path) -> Result<&'static str> {
         );
     }
     Ok(match existing(&directory.join("SKILL.md"))? {
-        Some(data) if data == SKILL.as_bytes() => "connected",
+        Some(data) if owned_skill(&data) => "connected",
         Some(_) => "conflict",
         None => "disconnected",
     })
@@ -324,7 +331,11 @@ pub fn skill(action: SkillAction) -> Result<Value> {
                 path.display()
             );
             if op == Action::Install {
-                changed = owned_file(&path, SKILL.as_bytes(), opts.dry_run)?["changed"] == true;
+                changed = update(&path, opts.dry_run, |old| {
+                    ensure!(old.is_none_or(owned_skill), "existing skill differs");
+                    Ok(SKILL.as_bytes().to_vec())
+                })?["changed"]
+                    == true;
             } else if !opts.dry_run {
                 if state == "connected" {
                     fs::remove_file(&path)?;

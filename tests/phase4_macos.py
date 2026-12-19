@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import plistlib
 import signal
 import sqlite3
 import subprocess
@@ -84,6 +85,11 @@ class Client:
 
 
 def protocol(run, validate=False):
+    # Prove the stdio server resolves its own session before persisting the job.
+    mock = run.path / "wake-adapter"
+    mock.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$FURIN_HOME/adapter.args"\n')
+    mock.chmod(0o700)
+    run.env.update(ORCA_AGENT_SESSION_ID="example-session", ORCA_CLI_COMMAND=str(mock), ORCA_ENVIRONMENT="example-env")
     client = Client(run)
     tools = {t["name"]: t for t in client.request("tools/list", {})["tools"]}
     expected = {
@@ -143,6 +149,10 @@ def protocol(run, validate=False):
     assert result["state"] == "matched" and any(
         p["progressToken"] == "waiting" for p in client.progress
     )
+    auto = client.call("watch", {**sample, "condition": "exists()", "wake": [{"kind": "auto"}]})
+    wait(lambda: (run.path / "adapter.args").exists() and "example-env" in (run.path / "adapter.args").read_text())
+    args = (run.path / "adapter.args").read_text()
+    assert args.startswith("agent\nsend\nexample-session\n") and auto["job_id"] in args and "<<<FURIN_DATA" in args
     job_id = client.call(
         "watch", {**sample, "condition": "gone()", "timeout_ms": 5000}
     )["job_id"]
@@ -407,6 +417,7 @@ def installs(run):
         / "FurinSense"
     )
     run.env["FURIN_SENSE_BIN"] = str(helper)
+    run.env["PATH"] = "/usr/bin:/bin"
 
     def service(action):
         return run.cli("service", action, "--dir", directory)
@@ -416,6 +427,11 @@ def installs(run):
         for _ in range(2):
             status = service("install")
             assert status["loaded"] and status["sense"]["loaded"]
+            for item in (status, status["sense"]):
+                plist = plistlib.loads(Path(item["path"]).read_bytes())
+                paths = plist["EnvironmentVariables"]["PATH"].split(":")
+                assert str(run.path / ".local/bin") in paths and "/opt/homebrew/bin" in paths
+                assert len(paths) == len(set(paths))
         assert (
             service("status")["path"] == status["path"]
             and Path(status["path"]).parent == directory

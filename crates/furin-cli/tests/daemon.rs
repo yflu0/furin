@@ -70,6 +70,8 @@ pwd > "$FURIN_TEST_OUTPUT_DIR/$name.cwd"
             )
             .env("FURIN_TEST_VALUE", &self.marker)
             .current_dir(self.dir.path())
+            .env_remove("ORCA_CLI_COMMAND")
+            .env_remove("ORCA_ENVIRONMENT")
             .arg("--json")
             .args(args)
             .output()
@@ -399,7 +401,7 @@ fn json_rpc_errors_keep_the_daemon_available() {
 
 #[test]
 fn agent_and_tmux_adapters_invoke_configured_targets() {
-    let tools = ["claude", "codex", "opencode", "pi", "tmux"];
+    let tools = ["claude", "codex", "opencode", "pi", "tmux", "orca", "paseo"];
     let s = Sandbox::with_tools(&tools);
     let w = s.call(
         &[
@@ -408,6 +410,10 @@ fn agent_and_tmux_adapters_invoke_configured_targets() {
             ".",
             "--wake",
             "claude:session",
+            "--wake",
+            "orca:session",
+            "--wake",
+            "paseo:session",
             "--wake",
             "codex:session",
             "--wake",
@@ -439,6 +445,13 @@ fn agent_and_tmux_adapters_invoke_configured_targets() {
             fs::canonicalize(cwd.trim_end()).unwrap(),
             s.dir.path().canonicalize().unwrap()
         );
+    }
+    for (tool, prefix) in [
+        ("orca", "agent\nsend\nsession\n"),
+        ("paseo", "send\nsession\n"),
+    ] {
+        let args = fs::read_to_string(s.dir.path().join(format!("{tool}.args"))).unwrap();
+        assert!(args.starts_with(prefix) && args.contains("<<<FURIN_DATA"));
     }
     let keys = fs::read_to_string(s.dir.path().join("tmux.args")).unwrap();
     assert!(keys.contains(id));
@@ -509,6 +522,8 @@ fn visual_watch_suspends_rebinds_and_confirms_after_resume() {
                     thread::sleep(Duration::from_millis(2));
                     continue;
                 };
+                // Darwin can propagate O_NONBLOCK from the listener to the accepted stream.
+                stream.set_nonblocking(false).unwrap();
                 let mut line = String::new();
                 BufReader::new(&stream).read_line(&mut line).unwrap();
                 let v: Value = serde_json::from_str(&line).unwrap();
@@ -710,4 +725,48 @@ fn passive_status_and_user_cli_link() {
     fs::write(&link, b"existing command").unwrap();
     assert!(!run(&["cli", "install"]).status.success());
     assert_eq!(fs::read(link).unwrap(), b"existing command");
+}
+
+#[test]
+fn wake_process_keeps_tool_paths_with_minimal_daemon_environment() {
+    // Start a clean daemon explicitly, so the parent session cannot supply its PATH.
+    let sandbox = tempfile::tempdir_in("/tmp").unwrap();
+    let home = sandbox.path();
+    let state = home.join("state");
+    let receipt = home.join("paths");
+    let cli = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_furin"))
+            .env("HOME", home)
+            .env("FURIN_HOME", &state)
+            .env("PATH", "/usr/bin:/bin")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result.stdout);
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let pid = cli(&["doctor", "--json"])["daemon"]["pid"]
+        .as_i64()
+        .unwrap() as i32;
+    struct Guard(i32);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            unsafe { libc::kill(self.0, libc::SIGTERM) };
+        }
+    }
+    let _guard = Guard(pid);
+    let target = format!("shell:printf '%s' \"$PATH\" > '{}'", receipt.display());
+    cli(&[
+        "watch",
+        "fs",
+        home.to_str().unwrap(),
+        "--wake",
+        &target,
+        "--json",
+    ]);
+    eventually(|| {
+        fs::read_to_string(&receipt).is_ok_and(|s| {
+            s.contains("/opt/homebrew/bin") && s.contains(home.join(".local/bin").to_str().unwrap())
+        })
+    });
 }

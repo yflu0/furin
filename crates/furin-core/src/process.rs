@@ -27,8 +27,46 @@ pub async fn run(
     cwd: &Path,
     input: &[u8],
 ) -> Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+    execute(argv, cwd, input, None).await
+}
+
+pub fn tool_path() -> Result<std::ffi::OsString> {
+    let current = std::env::var_os("PATH").unwrap_or_default();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    build_path(&current, home.as_deref())
+}
+fn build_path(current: &std::ffi::OsStr, home: Option<&Path>) -> Result<std::ffi::OsString> {
+    let mut dirs = Vec::new();
+    for dir in std::env::split_paths(current)
+        .chain(home.map(|h| h.join(".local/bin")))
+        .chain(["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin"].map(Into::into))
+        .chain(home.map(|h| h.join(".cargo/bin")))
+        .chain(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(Into::into))
+    {
+        if dir.is_absolute() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    Ok(std::env::join_paths(dirs)?)
+}
+pub async fn run_wake(
+    argv: &[String],
+    cwd: &Path,
+    input: &[u8],
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+    execute(argv, cwd, input, Some(tool_path()?)).await
+}
+async fn execute(
+    argv: &[String],
+    cwd: &Path,
+    input: &[u8],
+    path: Option<std::ffi::OsString>,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
     ensure!(!argv.is_empty(), "missing executable");
     let mut c = Command::new(&argv[0]);
+    if let Some(path) = path {
+        c.env("PATH", path);
+    }
     c.args(&argv[1..])
         .current_dir(cwd)
         .process_group(0)
@@ -52,4 +90,28 @@ pub async fn run(
         Ok(c.wait().await?)
     })?;
     Ok((status, out, err))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn minimal_path_gains_user_and_package_tools() {
+        let path = build_path(
+            "/usr/bin:/bin:/bin:.".as_ref(),
+            Some(Path::new("/tmp/demo")),
+        )
+        .unwrap();
+        let dirs = std::env::split_paths(&path).collect::<Vec<_>>();
+        assert!(
+            dirs.contains(&"/tmp/demo/.local/bin".into())
+                && dirs.contains(&"/opt/homebrew/bin".into())
+        );
+        assert_eq!(
+            dirs.iter()
+                .filter(|p| p.as_path() == Path::new("/bin"))
+                .count(),
+            1
+        );
+    }
 }
