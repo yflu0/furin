@@ -33,7 +33,10 @@
             "Height": {"type": "number"}
           },
           "additionalProperties": false
-        }
+        },
+        "bundle_id": {"type": "string"},
+        "title": {"type": "string"},
+        "onscreen": {"type": "boolean"}
       },
       "additionalProperties": false
     },
@@ -57,11 +60,24 @@
     },
     "captureResult": {
       "type": "object",
-      "required": ["png_base64", "width", "height"],
+      "required": ["width", "height", "dhash", "lines", "vision_ms"],
       "properties": {
         "png_base64": {"type": "string", "contentEncoding": "base64"},
         "width": {"type": "integer", "minimum": 1},
-        "height": {"type": "integer", "minimum": 1}
+        "height": {"type": "integer", "minimum": 1},
+        "dhash": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["text", "box"],
+            "properties": {
+              "text": {"type": "string"},
+              "box": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}}
+            }
+          }
+        },
+        "vision_ms": {"type": "number", "minimum": 0}
       },
       "additionalProperties": false
     },
@@ -81,6 +97,7 @@
       "type": "object",
       "required": ["screen_recording", "accessibility", "screen_locked"],
       "properties": {
+        "ocr_ready": {"type": "boolean"},
         "screen_recording": {"type": "boolean"},
         "accessibility": {"type": "boolean"},
         "screen_locked": {"type": ["boolean", "null"]}
@@ -108,7 +125,8 @@
               "required": ["window_id", "text"],
               "properties": {
                 "window_id": {"$ref": "#/$defs/windowId"},
-                "text": {"type": "string", "minLength": 1}
+                "text": {"type": "string", "minLength": 1},
+                "source": {"enum": ["ocr", "ax"]}
               },
               "additionalProperties": false
             }
@@ -120,7 +138,11 @@
             "params": {
               "type": "object",
               "required": ["window_id"],
-              "properties": {"window_id": {"$ref": "#/$defs/windowId"}, "region": {"$ref": "#/$defs/box"}},
+              "properties": {
+                "window_id": {"$ref": "#/$defs/windowId"},
+                "region": {"$ref": "#/$defs/box"},
+                "include_image": {"type": "boolean", "default": true}
+              },
               "additionalProperties": false
             }
           }
@@ -131,7 +153,7 @@
             "params": {
               "type": "object",
               "required": ["window_id"],
-              "properties": {"window_id": {"$ref": "#/$defs/windowId"}},
+              "properties": {"window_id": {"$ref": "#/$defs/windowId"}, "region": {"$ref": "#/$defs/box"}},
               "additionalProperties": false
             }
           }
