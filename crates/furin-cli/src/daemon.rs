@@ -4,7 +4,7 @@ use furin_core::{
     store::Store,
     Job, Probe,
 };
-use furin_probes::TierOne;
+use furin_probes::Configured;
 use serde_json::{json, Value};
 use std::{
     fs::{self, OpenOptions},
@@ -141,16 +141,12 @@ async fn rpc(db: &Db, http: &furin_probes::HttpClient, method: &str, p: Value) -
                 return Ok(json!({"id":db.lock().unwrap().add(&j)?}));
             }
             let c = Condition::parse(&j.condition)?;
-            let probe = TierOne {
-                spec: j.probe,
-                http: http.clone(),
-            };
+            let probe = Configured::new(j.probe, http.clone());
             let o = tokio::time::timeout(
                 Duration::from_millis(j.sample_timeout.min(j.timeout) as u64),
                 probe.sample(),
             )
-            .await?
-            .map_err(|_| anyhow::anyhow!("probe failed"))?;
+            .await??;
             let matched = History::default().observe(&c, &o, j.confirm, j.cooldown);
             Ok(json!({"matched":matched,"observation":o}))
         }
@@ -162,7 +158,7 @@ async fn rpc(db: &Db, http: &furin_probes::HttpClient, method: &str, p: Value) -
             let ids = if p["all"] == true {
                 db.list()?
                     .into_iter()
-                    .filter(|v| v["state"] == "running")
+                    .filter(|v| matches!(v["state"].as_str(), Some("running" | "suspended")))
                     .map(|v| v["id"].as_str().unwrap().to_string())
                     .collect()
             } else {
@@ -211,6 +207,9 @@ async fn dispatch(
                 }
                 json!({"jsonrpc":"2.0","id":id,"result":value})
             }
+            Err(e) if e.downcast_ref::<furin_core::ProbeError>().is_some() => {
+                rpc_error(id, -32001, &e.to_string())
+            }
             Err(e) if e.downcast_ref::<serde_json::Error>().is_some() => {
                 rpc_error(id, -32602, "invalid parameters")
             }
@@ -258,11 +257,8 @@ async fn handle(
 #[derive(Clone)]
 struct Runtime(furin_probes::HttpClient);
 impl furin_core::scheduler::Runtime for Runtime {
-    fn probe(&self, spec: furin_core::ProbeSpec) -> impl Probe {
-        TierOne {
-            spec,
-            http: self.0.clone(),
-        }
+    fn probe(&self, spec: furin_core::ProbeSpec) -> impl Probe + 'static {
+        Configured::new(spec, self.0.clone())
     }
     async fn deliver(&self, target: &furin_core::Wake, event: &furin_core::Event) -> Result<()> {
         furin_wake::deliver(&self.0, target, event).await

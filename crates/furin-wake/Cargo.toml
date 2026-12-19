@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+furin-sense-client = { path = "../furin-sense-client" }
 furin-core.workspace = true
 serde_json = "1"
 anyhow = "1"

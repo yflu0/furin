@@ -484,3 +484,199 @@ fn crash_after_receiver_accepts_the_body_replays_the_same_event() {
     assert!(a["result"].as_str().unwrap().starts_with("<<<FURIN_DATA\n"));
     s.ready(job["id"].as_str().unwrap());
 }
+
+#[test]
+fn visual_watch_suspends_rebinds_and_confirms_after_resume() {
+    use serde_json::json;
+    use std::{os::unix::net::UnixListener, sync::atomic::AtomicUsize};
+    let s = Sandbox::new();
+    let socket = UnixListener::bind(s.dir.path().join("sense.sock")).unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let blocked = Arc::new(AtomicBool::new(false));
+    let misses = Arc::new(AtomicUsize::new(0));
+    let captures = Arc::new(AtomicUsize::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let fixture = {
+        let (stop, blocked, misses, captures) = (
+            stop.clone(),
+            blocked.clone(),
+            misses.clone(),
+            captures.clone(),
+        );
+        thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                let Ok((mut stream, _)) = socket.accept() else {
+                    thread::sleep(Duration::from_millis(2));
+                    continue;
+                };
+                let mut line = String::new();
+                BufReader::new(&stream).read_line(&mut line).unwrap();
+                let v: Value = serde_json::from_str(&line).unwrap();
+                let result = match v["method"].as_str().unwrap() {
+                    "status" => {
+                        json!({"screen_recording":!blocked.load(Ordering::SeqCst),"screen_locked":false,"ocr_ready":true})
+                    }
+                    "windows" => {
+                        json!({"windows":[{"window_id":17,"title":"Build","bundle_id":"example.fixture","onscreen":true}]})
+                    }
+                    "locate" => {
+                        if v["params"]["text"] == "absent" {
+                            misses.fetch_add(1, Ordering::SeqCst);
+                            json!({"matches":[]})
+                        } else {
+                            json!({"matches":[{"x":0.1,"y":0.2,"width":0.2,"height":0.1}]})
+                        }
+                    }
+                    "capture" => {
+                        assert_eq!(v["params"]["window_id"], 17);
+                        assert_eq!(v["params"]["region"]["width"], 0.2);
+                        let n = captures.fetch_add(1, Ordering::SeqCst);
+                        if n == 0 {
+                            blocked.store(true, Ordering::SeqCst);
+                        }
+                        json!({"lines":[{"text":"Success"}],"dhash":if n%2==0{"0000000000000000"}else{"0000000000000001"}})
+                    }
+                    _ => unreachable!(),
+                };
+                writeln!(
+                    stream,
+                    "{}",
+                    json!({"jsonrpc":"2.0","id":v["id"],"result":result})
+                )
+                .unwrap();
+            }
+        })
+    };
+    let args = [
+        "watch",
+        "visual",
+        "--window",
+        "15",
+        "--bundle-id",
+        "example.fixture",
+        "--title-regex",
+        "^Build$",
+        "--anchor",
+        "Build",
+        "--every",
+        "50ms",
+        "--until",
+        "text contains \"Success\"",
+        "--timeout",
+        "5s",
+    ];
+    let j = s.call(&args, 0);
+    let id = j["id"].as_str().unwrap();
+    eventually(|| s.call(&["get", id], 0)["state"] == "suspended");
+    assert_eq!(
+        s.call(&["get", id], 0)["blocked_reason"],
+        "permission_denied"
+    );
+    blocked.store(false, Ordering::SeqCst);
+    eventually(|| s.call(&["get", id], 0)["state"] == "matched");
+    assert_eq!(captures.load(Ordering::SeqCst), 3);
+    let j = s.call(
+        &[
+            "watch",
+            "visual",
+            "--window",
+            "17",
+            "--anchor",
+            "absent",
+            "--every",
+            "50ms",
+            "--timeout",
+            "4s",
+        ],
+        0,
+    );
+    let id = j["id"].as_str().unwrap();
+    eventually(|| s.call(&["get", id], 0)["state"] == "failed");
+    assert_eq!(misses.load(Ordering::SeqCst), 3);
+    blocked.store(true, Ordering::SeqCst);
+    assert_eq!(
+        s.call(
+            &["wait", "visual", "--window", "17", "--timeout", "200ms"],
+            2
+        )["state"],
+        "timed_out"
+    );
+    stop.store(true, Ordering::SeqCst);
+    fixture.join().unwrap();
+}
+
+#[test]
+fn installed_host_routes_cli_browser_reads_through_native_stdio() {
+    use serde_json::json;
+    use std::io::Read;
+    use std::process::Stdio;
+    let s = Sandbox::new();
+    let extension_id = "abcdefghijklmnopabcdefghijklmnop";
+    let cmd = Command::new(env!("CARGO_BIN_EXE_furin"))
+        .args([
+            "extension",
+            "install",
+            "--extension-id",
+            extension_id,
+            "--json",
+        ])
+        .env("HOME", s.dir.path())
+        .env("FURIN_HOME", s.dir.path())
+        .output()
+        .unwrap();
+    assert!(cmd.status.success());
+    let installed: Value = serde_json::from_slice(&cmd.stdout).unwrap();
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(installed["manifest"].as_str().unwrap()).unwrap())
+            .unwrap();
+    let origin = format!("chrome-extension://{extension_id}/");
+    assert_eq!(manifest["allowed_origins"], json!([origin]));
+    let mut host = Command::new(manifest["path"].as_str().unwrap())
+        .arg(origin)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = host.stdout.take().unwrap();
+    let mut input = host.stdin.take().unwrap();
+    let extension = thread::spawn(move || {
+        for op in ["list_tabs", "selector"] {
+            let mut size = [0; 4];
+            output.read_exact(&mut size).unwrap();
+            let mut data = vec![0; u32::from_ne_bytes(size) as usize];
+            output.read_exact(&mut data).unwrap();
+            let v: Value = serde_json::from_slice(&data).unwrap();
+            assert_eq!(v["params"]["read"]["op"], op);
+            let result = if op == "list_tabs" {
+                json!({"tabs":[{"id":"7","url":"https://example.org/status","title":"Fixture"}]})
+            } else {
+                assert_eq!(v["params"]["target_id"], "7");
+                json!({"exists":true,"text":"Complete"})
+            };
+            let bytes =
+                serde_json::to_vec(&json!({"jsonrpc":"2.0","id":v["id"],"result":result})).unwrap();
+            input
+                .write_all(&(bytes.len() as u32).to_ne_bytes())
+                .unwrap();
+            input.write_all(&bytes).unwrap();
+            input.flush().unwrap();
+        }
+    });
+    eventually(|| s.dir.path().join("browser.sock").exists());
+    let r = s.call(
+        &[
+            "probe",
+            "browser",
+            "--target-id",
+            "7",
+            "--selector",
+            "#status",
+            "--until",
+            "text contains \"Complete\"",
+        ],
+        0,
+    );
+    assert_eq!(r["matched"], true);
+    extension.join().unwrap();
+    assert!(host.wait().unwrap().success());
+}

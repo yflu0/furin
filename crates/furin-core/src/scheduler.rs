@@ -16,25 +16,28 @@ use tokio::{
 };
 pub type Db = Arc<Mutex<Store>>;
 pub trait Runtime: Clone + Send + Sync + 'static {
-    fn probe(&self, spec: ProbeSpec) -> impl Probe;
+    fn probe(&self, spec: ProbeSpec) -> impl Probe + 'static;
     fn deliver(&self, target: &Wake, event: &Event) -> impl Future<Output = Result<()>> + Send;
 }
-async fn run_sample(db: Db, runtime: impl Runtime, id: &str, j: Job, deadline: i64) -> Result<()> {
+async fn run_sample(db: Db, p: Arc<dyn Probe>, id: &str, j: Job, deadline: i64) -> Result<()> {
     let c = Condition::parse(&j.condition)?;
-    let p = runtime.probe(j.probe.clone());
+
     let budget = j.sample_timeout.min(deadline.saturating_sub(now())).max(1);
     match tokio::time::timeout(Duration::from_millis(budget as u64), p.sample()).await {
         Ok(Ok(o)) => db.lock().unwrap().sample(id, &j, &c, Some(&o)),
-        Ok(Err(ProbeError::TargetLost(_))) => {
+        Ok(Err(ProbeError::Blocked(reason))) => db.lock().unwrap().suspend(id, &reason),
+        Ok(Err(error @ (ProbeError::AuthExpired(_) | ProbeError::TargetLost(_)))) => {
             let mut store = db.lock().unwrap();
-            store.finish(
-                id,
-                if now() >= deadline {
-                    "timed_out"
-                } else {
-                    "error"
-                },
-            )?;
+            let kind = if now() >= deadline {
+                "timed_out"
+            } else {
+                "error"
+            };
+            let reason = match error {
+                ProbeError::AuthExpired(_) => "auth_expired",
+                _ => "target_lost",
+            };
+            store.finish_with(id, kind, serde_json::json!({ "reason": reason }))?;
             Ok(())
         }
         _ => db.lock().unwrap().sample(id, &j, &c, None),
@@ -43,6 +46,7 @@ async fn run_sample(db: Db, runtime: impl Runtime, id: &str, j: Job, deadline: i
 pub async fn schedule(db: Db, runtime: impl Runtime, wake: Arc<Notify>) -> Result<()> {
     let mut power = Assertions::default();
     let mut samples = JoinSet::new();
+    let mut probes: HashMap<String, Arc<dyn Probe>> = HashMap::new();
     let mut sends = JoinSet::new();
     let mut active: HashMap<String, Option<oneshot::Sender<()>>> = HashMap::new();
     let mut sending = HashSet::new();
@@ -63,6 +67,11 @@ pub async fn schedule(db: Db, runtime: impl Runtime, wake: Arc<Notify>) -> Resul
         let t = now();
         store.expire(t)?;
         power.set(store.power()?)?;
+        for id in probes.keys().cloned().collect::<Vec<_>>() {
+            if !store.running(&id)? {
+                probes.remove(&id);
+            }
+        }
         for (id, stop) in &mut active {
             if !store.running(id)? {
                 if let Some(stop) = stop.take() {
@@ -78,11 +87,14 @@ pub async fn schedule(db: Db, runtime: impl Runtime, wake: Arc<Notify>) -> Resul
                 let (stop, cancelled) = oneshot::channel();
                 active.insert(id.clone(), Some(stop));
                 let db = db.clone();
-                let runtime = runtime.clone();
                 let spec = store.spec(&id)?;
+                let probe = probes
+                    .entry(id.clone())
+                    .or_insert_with(|| Arc::new(runtime.probe(spec.probe.clone())))
+                    .clone();
                 samples.spawn(async move {
                     let r = tokio::select! {
-                         result = run_sample(db,runtime,&id,spec,deadline) => result,
+                         result = run_sample(db,probe,&id,spec,deadline) => result,
                          _ = cancelled => Ok(()),
                     };
                     (id, r)

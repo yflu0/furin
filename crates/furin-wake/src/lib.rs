@@ -134,6 +134,14 @@ async fn send(http: &Client, target: &Wake, event: &Event) -> Result<()> {
             exec(&args, Path::new("/"), &[]).await?;
         }
         Wake::Notify => {
+            if furin_sense_client::root()?.join("sense.sock").exists() {
+                furin_sense_client::sense(
+                    "notify",
+                    serde_json::json!({"title":"Furin","body":prompt(event)?}),
+                )
+                .await?;
+                return Ok(());
+            }
             let script =
                 "on run argv\ndisplay notification (item 1 of argv) with title \"Furin\"\nend run";
             exec(

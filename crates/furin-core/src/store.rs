@@ -112,15 +112,15 @@ impl Store {
         self.vault.read(job, &mut fs::read(self.dir.join(job))?)
     }
     pub fn due(&self, t: i64, limit: usize) -> Result<Vec<(String, i64)>> {
-        let mut q=self.db.prepare("SELECT id,deadline FROM jobs WHERE state='running' AND next<=? ORDER BY next,id LIMIT ?")?;
+        let mut q=self.db.prepare("SELECT id,deadline FROM jobs WHERE state IN ('running','suspended') AND next<=? ORDER BY next,id LIMIT ?")?;
         let rows = q.query_map(params![t, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
     pub fn expire(&mut self, t: i64) -> Result<()> {
         let ids = {
-            let mut q = self
-                .db
-                .prepare("SELECT id FROM jobs WHERE state='running' AND deadline<=?")?;
+            let mut q = self.db.prepare(
+                "SELECT id FROM jobs WHERE state IN ('running','suspended') AND deadline<=?",
+            )?;
             let rows = q.query_map([t], |r| r.get(0))?;
             rows.collect::<rusqlite::Result<Vec<String>>>()?
         };
@@ -130,14 +130,14 @@ impl Store {
         Ok(())
     }
     pub fn next_delay(&self, t: i64) -> Result<std::time::Duration> {
-        let at:Option<i64>=self.db.query_row("SELECT min(at) FROM (SELECT min(min(next,deadline)) AS at FROM jobs WHERE state='running' UNION ALL SELECT min(next) FROM deliveries WHERE done=0)",[],|r|r.get(0))?;
+        let at:Option<i64>=self.db.query_row("SELECT min(at) FROM (SELECT min(min(next,deadline)) AS at FROM jobs WHERE state IN ('running','suspended') UNION ALL SELECT min(next) FROM deliveries WHERE done=0)",[],|r|r.get(0))?;
         Ok(std::time::Duration::from_millis(
             at.map_or(60_000, |at| at.saturating_sub(t).clamp(1, 60_000)) as u64,
         ))
     }
     pub fn power(&self) -> Result<Power> {
         let p: i32 = self.db.query_row(
-            "SELECT COALESCE(MAX(power),0) FROM jobs WHERE state='running'",
+            "SELECT COALESCE(MAX(power),0) FROM jobs WHERE state IN ('running','suspended')",
             [],
             |r| r.get(0),
         )?;
@@ -174,12 +174,19 @@ impl Store {
     }
     pub fn running(&self, job: &str) -> Result<bool> {
         Ok(self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND state='running')",
+            "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=? AND state IN ('running','suspended'))",
             [job],
             |r| r.get(0),
         )?)
     }
+    pub fn suspend(&mut self, job: &str, reason: &crate::BlockReason) -> Result<()> {
+        self.db.execute("UPDATE jobs SET state='suspended',next=min(deadline,?),history=json_set(history,'$.consecutive',0,'$.last','','$.since',0,'$.baseline','','$.blocked_reason',?) WHERE id=? AND state IN ('running','suspended')",params![now()+250,reason.code(),job])?;
+        Ok(())
+    }
     pub fn finish(&mut self, job: &str, kind: &str) -> Result<bool> {
+        self.finish_with(job, kind, Value::Null)
+    }
+    pub fn finish_with(&mut self, job: &str, kind: &str, result: Value) -> Result<bool> {
         if !self.running(job)? {
             return Ok(false);
         }
@@ -187,11 +194,11 @@ impl Store {
         let tx = self.db.transaction()?;
         let state = if kind == "error" { "failed" } else { kind };
         let changed = tx.execute(
-            "UPDATE jobs SET state=? WHERE id=? AND state='running'",
+            "UPDATE jobs SET state=? WHERE id=? AND state IN ('running','suspended')",
             params![state, job],
         )? > 0;
         if changed {
-            Self::event(&tx, job, &spec, kind, Value::Null)?;
+            Self::event(&tx, job, &spec, kind, result)?;
         }
         tx.commit()?;
         Ok(changed)
@@ -206,7 +213,7 @@ impl Store {
         let tx = self.db.transaction()?;
         let row: Option<(String, i64)> = tx
             .query_row(
-                "SELECT history,deadline FROM jobs WHERE id=? AND state='running'",
+                "SELECT history,deadline FROM jobs WHERE id=? AND state IN ('running','suspended')",
                 [job],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -255,20 +262,20 @@ impl Store {
     pub fn list(&self) -> Result<Vec<Value>> {
         let mut q = self
             .db
-            .prepare("SELECT id,state,kind,created,deadline FROM jobs ORDER BY created,id")?;
+            .prepare("SELECT id,state,kind,created,deadline,json_extract(history,'$.blocked_reason') FROM jobs ORDER BY created,id")?;
         let rows = q.query_map([], Self::view)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
     fn view(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         Ok(
-            json!({"id":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"probe":r.get::<_,String>(2)?,"created_at":r.get::<_,i64>(3)?,"deadline":r.get::<_,i64>(4)?}),
+            json!({"id":r.get::<_,String>(0)?,"state":r.get::<_,String>(1)?,"probe":r.get::<_,String>(2)?,"blocked_reason":r.get::<_,Option<String>>(5)?,"created_at":r.get::<_,i64>(3)?,"deadline":r.get::<_,i64>(4)?}),
         )
     }
     pub fn get(&self, id: &str) -> Result<Value> {
         let mut view = self
             .db
             .query_row(
-                "SELECT id,state,kind,created,deadline FROM jobs WHERE id=?",
+                "SELECT id,state,kind,created,deadline,json_extract(history,'$.blocked_reason') FROM jobs WHERE id=?",
                 [id],
                 Self::view,
             )
@@ -325,7 +332,7 @@ impl Store {
     pub fn purge(&mut self) -> Result<usize> {
         let tx = self.db.transaction()?;
         let ids = {
-            let mut q=tx.prepare("SELECT id FROM jobs WHERE state!='running' AND NOT EXISTS (SELECT 1 FROM events e JOIN deliveries d ON d.event=e.id WHERE e.job=jobs.id AND done=0)")?;
+            let mut q=tx.prepare("SELECT id FROM jobs WHERE state NOT IN ('running','suspended') AND NOT EXISTS (SELECT 1 FROM events e JOIN deliveries d ON d.event=e.id WHERE e.job=jobs.id AND done=0)")?;
             let rows = q.query_map([], |r| r.get(0))?;
             rows.collect::<rusqlite::Result<Vec<String>>>()?
         };

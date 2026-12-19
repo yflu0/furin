@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 use tokio::process::Command;
-const LABEL: &str = "sh.furin.daemon";
+
 async fn launch(args: &[&str]) -> Result<bool> {
     Ok(Command::new("/bin/launchctl")
         .args(args)
@@ -22,11 +22,31 @@ async fn launch(args: &[&str]) -> Result<bool> {
 }
 pub async fn manage(root: &Path, action: Service) -> Result<Value> {
     let home = PathBuf::from(std::env::var_os("HOME").context("missing HOME")?);
+    let sense = manage_one(root, &home, action, "sh.furin.sense").await?;
+    let mut daemon = manage_one(root, &home, action, "sh.furin.daemon").await?;
+    daemon["sense"] = sense;
+    Ok(daemon)
+}
+fn helper(home: &Path) -> Result<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(path) = std::env::var_os("FURIN_SENSE_BIN") {
+        candidates.push(PathBuf::from(path));
+    }
+    candidates.push(std::env::current_exe()?.with_file_name("FurinSense"));
+    for base in [home.join("Applications"), PathBuf::from("/Applications")] {
+        candidates.push(base.join("Furin.app/Contents/MacOS/FurinSense"));
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_absolute() && p.is_file())
+        .context("install FurinSense alongside furin or set FURIN_SENSE_BIN to its absolute path")
+}
+async fn manage_one(root: &Path, home: &Path, action: Service, name: &str) -> Result<Value> {
     let path = home
         .join("Library/LaunchAgents")
-        .join(format!("{LABEL}.plist"));
+        .join(format!("{name}.plist"));
     let domain = format!("gui/{}", unsafe { libc::geteuid() });
-    let label = format!("{domain}/{LABEL}");
+    let label = format!("{domain}/{name}");
     let loaded = launch(&["print", &label]).await?;
     match action {
         Service::Status => Ok(json!({"installed":path.exists(),"loaded":loaded})),
@@ -47,18 +67,24 @@ pub async fn manage(root: &Path, action: Service) -> Result<Value> {
                 return Ok(json!({"installed":path.exists(),"loaded":true}));
             }
             daemon::private_dir(root)?;
+            let is_sense = name == "sh.furin.sense";
+            let executable = if is_sense {
+                helper(home)?
+            } else {
+                std::env::current_exe()?
+            };
             let mut p = Dictionary::new();
-            p.insert("Label".into(), LABEL.into());
+            p.insert("Label".into(), name.into());
             p.insert("RunAtLoad".into(), true.into());
             p.insert("KeepAlive".into(), true.into());
             p.insert(
                 "ProgramArguments".into(),
                 Plist::Array(vec![
-                    std::env::current_exe()?
+                    executable
                         .to_str()
                         .context("invalid executable path")?
                         .into(),
-                    "daemon".into(),
+                    (if is_sense { "serve" } else { "daemon" }).into(),
                 ]),
             );
             let mut env = Dictionary::new();
@@ -70,15 +96,22 @@ pub async fn manage(root: &Path, action: Service) -> Result<Value> {
                 "PATH".into(),
                 std::env::var("PATH").unwrap_or_default().into(),
             );
+            if !is_sense {
+                if let Ok(profile) = std::env::var("FURIN_CDP_PROFILE") {
+                    env.insert("FURIN_CDP_PROFILE".into(), profile.into());
+                }
+            }
             p.insert("EnvironmentVariables".into(), Plist::Dictionary(env));
             fs::create_dir_all(path.parent().unwrap())?;
             let temp = path.with_extension(format!("{}.tmp", std::process::id()));
             Plist::Dictionary(p).to_file_xml(&temp)?;
             fs::rename(temp, &path)?;
-            if let Ok(info) = daemon::call(root, "ping", json!({})).await {
-                if let Some(pid) = info["pid"].as_i64() {
-                    ensure!(pid > 1, "invalid daemon PID");
-                    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+            if !is_sense {
+                if let Ok(info) = daemon::call(root, "ping", json!({})).await {
+                    if let Some(pid) = info["pid"].as_i64() {
+                        ensure!(pid > 1, "invalid daemon PID");
+                        unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+                    }
                 }
             }
             ensure!(
@@ -91,7 +124,13 @@ pub async fn manage(root: &Path, action: Service) -> Result<Value> {
                 "launchctl bootstrap failed"
             );
             for _ in 0..80 {
-                if daemon::call(root, "ping", json!({})).await.is_ok() {
+                if (if is_sense {
+                    furin_sense_client::call(&root.join("sense.sock"), "ping", json!({})).await
+                } else {
+                    daemon::call(root, "ping", json!({})).await
+                })
+                .is_ok()
+                {
                     return Ok(json!({"installed":true,"loaded":true}));
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;

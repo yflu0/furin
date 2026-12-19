@@ -1,0 +1,201 @@
+use anyhow::{ensure, Context, Result};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::Write,
+    os::{
+        fd::AsRawFd,
+        unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt},
+    },
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
+    net::UnixListener,
+};
+const MAX: usize = 1024 * 1024;
+async fn read_frame(r: &mut (impl AsyncRead + Unpin)) -> Result<Value> {
+    let mut prefix = [0; 4];
+    r.read_exact(&mut prefix).await?;
+    let n = u32::from_ne_bytes(prefix) as usize;
+    ensure!((1..=MAX).contains(&n), "invalid native frame size");
+    let mut data = vec![0; n];
+    r.read_exact(&mut data).await?;
+    Ok(serde_json::from_slice(&data)?)
+}
+async fn write_frame(w: &mut (impl AsyncWrite + Unpin), value: &Value) -> Result<()> {
+    let data = serde_json::to_vec(value)?;
+    ensure!(data.len() <= MAX, "native frame too large");
+    w.write_all(&(data.len() as u32).to_ne_bytes()).await?;
+    w.write_all(&data).await?;
+    w.flush().await?;
+    Ok(())
+}
+async fn relay(
+    listener: UnixListener,
+    mut input: impl AsyncRead + Unpin,
+    mut output: impl AsyncWrite + Unpin,
+) -> Result<()> {
+    loop {
+        let (mut sock, _) = tokio::select! {s=listener.accept()=>s?,b=input.read_u8()=>{if matches!(b,Err(ref e) if e.kind()==std::io::ErrorKind::UnexpectedEof){return Ok(())}anyhow::bail!("unexpected native input");}};
+        if sock.peer_cred()?.uid() != unsafe { libc::geteuid() } {
+            continue;
+        }
+        let mut buf = Vec::new();
+        let mut reader = BufReader::new((&mut sock).take(MAX as u64));
+        let read = reader.read_until(10, &mut buf);
+        // A malformed local request must not disturb the extension connection.
+        if !matches!(
+            tokio::time::timeout(Duration::from_secs(2), read).await,
+            Ok(Ok(_))
+        ) || buf.last() != Some(&10)
+        {
+            continue;
+        }
+        let Ok(mut v) = serde_json::from_slice::<Value>(&buf) else {
+            continue;
+        };
+        if v["jsonrpc"] != "2.0" || v["method"] != "observe" || !v["params"].is_object() {
+            continue;
+        }
+        let local = v["id"].clone();
+        v["id"] = json!(furin_core::id("nm"));
+        write_frame(&mut output, &v).await?;
+        let mut reply =
+            tokio::time::timeout(Duration::from_secs(20), read_frame(&mut input)).await??;
+        ensure!(
+            reply["id"] == v["id"] && reply["jsonrpc"] == "2.0" && reply.get("result").is_some(),
+            "unexpected native reply"
+        );
+        reply["id"] = local;
+        let mut bytes = serde_json::to_vec(&reply)?;
+        bytes.push(10);
+        let _ = tokio::time::timeout(Duration::from_secs(2), sock.write_all(&bytes)).await;
+    }
+}
+pub async fn host(root: &Path) -> Result<()> {
+    crate::daemon::private_dir(root)?;
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(root.join("browser.lock"))?;
+    ensure!(
+        unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
+        "native host already connected"
+    );
+    let path = root.join("browser.sock");
+    if let Ok(meta) = fs::symlink_metadata(&path) {
+        ensure!(
+            meta.file_type().is_socket(),
+            "unexpected browser socket path"
+        );
+        fs::remove_file(&path)?;
+    }
+    let listener = UnixListener::bind(&path)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    let result = relay(listener, tokio::io::stdin(), tokio::io::stdout()).await;
+    let _ = fs::remove_file(path);
+    result
+}
+pub fn manifest() -> Result<PathBuf> {
+    Ok(
+        PathBuf::from(std::env::var_os("HOME").context("missing HOME")?).join(
+            "Library/Application Support/Google/Chrome/NativeMessagingHosts/sh.furin.bridge.json",
+        ),
+    )
+}
+fn quote(path: &Path) -> Result<String> {
+    Ok(format!(
+        "'{}'",
+        path.to_str()
+            .context("invalid path")?
+            .replace('\'', "'\"'\"'")
+    ))
+}
+fn atomic(path: &Path, data: &[u8], mode: u32) -> Result<()> {
+    let tmp = path.with_extension(furin_core::id("tmp"));
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(&tmp)?;
+    f.write_all(data)?;
+    f.sync_all()?;
+    fs::rename(tmp, path)?;
+    Ok(())
+}
+pub fn install(root: &Path, id: &str) -> Result<Value> {
+    ensure!(
+        id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b)),
+        "invalid Chrome extension ID"
+    );
+    crate::daemon::private_dir(root)?;
+    let shim = root.join("bridge-nm");
+    let script = format!(
+        "#!/bin/sh\nexport FURIN_HOME={}\nexec {} bridge-nm \"$@\"\n",
+        quote(root)?,
+        quote(&std::env::current_exe()?)?
+    );
+    atomic(&shim, script.as_bytes(), 0o700)?;
+    let file = manifest()?;
+    fs::create_dir_all(file.parent().unwrap())?;
+    let host = json!({"name":"sh.furin.bridge","description":"Furin read-only tab observations","path":shim,"type":"stdio","allowed_origins":[format!("chrome-extension://{id}/")]});
+    atomic(&file, &serde_json::to_vec_pretty(&host)?, 0o600)?;
+    Ok(
+        json!({"manifest":file,"instructions":"In chrome://extensions enable Developer mode, load extension/chrome as unpacked, then click Furin on the tab to observe."}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn frames_round_trip_unicode_and_consecutive_messages() {
+        let (mut a, mut b) = tokio::io::duplex(512);
+        for v in [json!({"text":"成功"}), json!({})] {
+            write_frame(&mut a, &v).await.unwrap();
+            assert_eq!(read_frame(&mut b).await.unwrap(), v);
+        }
+    }
+    #[tokio::test]
+    async fn frames_reject_bad_lengths_truncation_and_json() {
+        for bytes in [
+            0u32.to_ne_bytes().to_vec(),
+            ((MAX + 1) as u32).to_ne_bytes().to_vec(),
+            [4u32.to_ne_bytes().as_slice(), b"{}"].concat(),
+            [1u32.to_ne_bytes().as_slice(), b"?"].concat(),
+        ] {
+            assert!(read_frame(&mut bytes.as_slice()).await.is_err());
+        }
+    }
+    #[tokio::test]
+    async fn native_relay_correlates_local_and_extension_requests() {
+        let dir = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        let path = dir.path().join("b.sock");
+        let l = UnixListener::bind(&path).unwrap();
+        let (mut client, host) = tokio::io::duplex(4096);
+        let (r, w) = tokio::io::split(host);
+        let task = tokio::spawn(relay(l, r, w));
+        let request = tokio::spawn(async move {
+            furin_sense_client::call(&path, "observe", json!({"read":{"op":"list_tabs"}}))
+                .await
+                .unwrap()
+        });
+        let msg = read_frame(&mut client).await.unwrap();
+        assert_eq!(msg["method"], "observe");
+        assert_ne!(msg["id"], 1);
+        write_frame(
+            &mut client,
+            &json!({"jsonrpc":"2.0","id":msg["id"],"result":{"tabs":[]}}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(request.await.unwrap(), json!({"tabs":[]}));
+        drop(client);
+        task.await.unwrap().unwrap();
+    }
+}

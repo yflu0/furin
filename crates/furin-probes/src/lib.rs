@@ -1,5 +1,7 @@
 //! Tier 1 sampling. Each probe is configured by the local operator.
+pub mod browser;
 mod command;
+mod native;
 use anyhow::{ensure, Context, Result};
 use furin_core::{
     process::{bounded, run, MAX_BYTES},
@@ -17,6 +19,31 @@ use std::{io::ErrorKind, path::Path, time::UNIX_EPOCH};
 
 pub fn validate(s: &ProbeSpec) -> Result<()> {
     match s {
+        ProbeSpec::Browser { tab, read } => browser::validate(tab, read)?,
+        ProbeSpec::Ax { window } | ProbeSpec::Visual { window } => {
+            ensure!(
+                window.window_id.is_some()
+                    || window.bundle_id.is_some()
+                    || window.title_regex.is_some(),
+                "select a window identity"
+            );
+            if let Some(pattern) = &window.title_regex {
+                regex::Regex::new(pattern).map_err(|_| anyhow::anyhow!("invalid title pattern"))?;
+            }
+            if let Some([x, y, w, h]) = window.region {
+                ensure!(
+                    x.is_finite()
+                        && y.is_finite()
+                        && w > 0.
+                        && w <= 1.
+                        && h > 0.
+                        && h <= 1.
+                        && (window.anchor.is_some()
+                            || (x >= 0. && y >= 0. && x + w <= 1. && y + h <= 1.)),
+                    "invalid region"
+                );
+            }
+        }
         ProbeSpec::Http {
             url,
             method,
@@ -79,6 +106,9 @@ impl Probe for TierOne {
 impl TierOne {
     async fn observe(&self) -> Result<Observation> {
         match &self.spec {
+            ProbeSpec::Visual { .. } | ProbeSpec::Ax { .. } | ProbeSpec::Browser { .. } => {
+                anyhow::bail!("expected Tier 1 probe")
+            }
             ProbeSpec::Http {
                 url,
                 method,
@@ -200,6 +230,57 @@ impl TierOne {
                     None,
                 ))
             }
+        }
+    }
+}
+
+pub enum Configured {
+    TierOne(TierOne),
+    Native {
+        target: furin_core::WindowTarget,
+        visual: bool,
+        binding: std::sync::Mutex<native::Binding>,
+    },
+    Browser {
+        tab: furin_core::TabTarget,
+        read: furin_core::BrowserRead,
+        driver: browser::Browser,
+    },
+}
+impl Configured {
+    pub fn new(spec: ProbeSpec, http: Client) -> Self {
+        match spec {
+            ProbeSpec::Browser { tab, read } => Self::Browser {
+                tab,
+                read,
+                driver: browser::Browser {
+                    bound: Default::default(),
+                },
+            },
+            ProbeSpec::Visual { window } => Self::Native {
+                target: window,
+                visual: true,
+                binding: Default::default(),
+            },
+            ProbeSpec::Ax { window } => Self::Native {
+                target: window,
+                visual: false,
+                binding: Default::default(),
+            },
+            spec => Self::TierOne(TierOne { spec, http }),
+        }
+    }
+}
+impl Probe for Configured {
+    fn sample(&self) -> Sample<'_> {
+        match self {
+            Self::TierOne(p) => p.sample(),
+            Self::Native {
+                target,
+                visual,
+                binding,
+            } => Box::pin(native::sample(target, *visual, binding)),
+            Self::Browser { tab, read, driver } => driver.read(tab, read),
         }
     }
 }

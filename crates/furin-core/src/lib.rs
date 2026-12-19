@@ -33,6 +33,16 @@ pub fn id(prefix: &str) -> String {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProbeSpec {
+    Visual {
+        window: WindowTarget,
+    },
+    Ax {
+        window: WindowTarget,
+    },
+    Browser {
+        tab: TabTarget,
+        read: BrowserRead,
+    },
     Http {
         url: String,
         method: String,
@@ -53,9 +63,35 @@ pub enum ProbeSpec {
         name: Option<String>,
     },
 }
+#[derive(Clone, Serialize, Deserialize)]
+pub struct WindowTarget {
+    pub window_id: Option<u32>,
+    pub bundle_id: Option<String>,
+    pub title_regex: Option<String>,
+    pub anchor: Option<String>,
+    pub region: Option<[f64; 4]>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct TabTarget {
+    pub cdp: Option<String>,
+    pub target_id: Option<String>,
+    pub url_match: Option<String>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "op", content = "argument", rename_all = "snake_case")]
+pub enum BrowserRead {
+    ListTabs,
+    Selector(String),
+    Eval(String),
+    Fetch(String),
+    CaptureResponse(String),
+}
 impl ProbeSpec {
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::Visual { .. } => "visual",
+            Self::Ax { .. } => "ax",
+            Self::Browser { .. } => "browser",
             Self::Http { .. } => "http",
             Self::Cmd { .. } => "cmd",
             Self::Fs { .. } => "fs",
@@ -172,6 +208,7 @@ impl Observation {
 }
 #[derive(Debug)]
 pub enum BlockReason {
+    WarmingUp,
     Locked,
     Minimized,
     Offscreen,
@@ -184,12 +221,34 @@ pub enum ProbeError {
     AuthExpired(String),
     Blocked(BlockReason),
 }
+impl BlockReason {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::WarmingUp => "ocr_warming_up",
+            Self::Locked => "locked",
+            Self::Minimized => "minimized",
+            Self::Offscreen => "offscreen",
+            Self::PermissionDenied => "permission_denied",
+        }
+    }
+}
+impl std::fmt::Display for ProbeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Blocked(reason) => reason.code(),
+            Self::AuthExpired(_) => "auth_expired",
+            Self::TargetLost(_) => "target_lost",
+            Self::Transient(_) => "sample_unavailable",
+        })
+    }
+}
+impl std::error::Error for ProbeError {}
 pub type Sample<'a> = Pin<Box<dyn Future<Output = Result<Observation, ProbeError>> + Send + 'a>>;
 pub trait Probe: Send + Sync {
     fn sample(&self) -> Sample<'_>;
 }
 pub trait BrowserDriver: Send + Sync {
-    fn query_text<'a>(&'a self, selector: &'a str) -> Sample<'a>;
+    fn read<'a>(&'a self, target: &'a TabTarget, operation: &'a BrowserRead) -> Sample<'a>;
 }
 
 #[derive(Clone, Serialize, Deserialize)]

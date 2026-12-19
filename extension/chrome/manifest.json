@@ -2,10 +2,17 @@
   "manifest_version": 3,
   "name": "Furin",
   "version": "0.1.0",
-  "description": "Read-only browser observation for Furin.",
+  "description": "Read the status of tabs you select for local Furin watches.",
   "permissions": [
-    "nativeMessaging"
+    "nativeMessaging",
+    "activeTab",
+    "scripting",
+    "storage",
+    "alarms"
   ],
+  "action": {
+    "default_title": "Enable Furin for this tab"
+  },
   "background": {
     "service_worker": "background.js"
   }
