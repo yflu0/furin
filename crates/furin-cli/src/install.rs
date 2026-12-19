@@ -419,8 +419,10 @@ fn json_edit(
 ) -> Result<(&'static str, Vec<u8>)> {
     let original = old.unwrap_or_default();
     let mut doc: Value = match old {
-        Some(v) => serde_json::from_slice(v).context("invalid JSON configuration")?,
-        None => json!({}),
+        Some(v) if !v.iter().all(u8::is_ascii_whitespace) => {
+            serde_json::from_slice(v).context("invalid JSON configuration")?
+        }
+        _ => json!({}),
     };
     let obj = doc
         .as_object_mut()
@@ -567,12 +569,15 @@ pub fn mcp(action: McpAction) -> Result<Value> {
         };
         let contents = existing(&path);
         let manual = client == McpTarget::Opencode
-            && (path.extension().is_some_and(|e| e == "jsonc")
-                || contents
-                    .as_ref()
-                    .ok()
-                    .and_then(Option::as_deref)
-                    .is_some_and(|b| serde_json::from_slice::<Value>(b).is_err()));
+            && path.extension().is_some_and(|e| e == "jsonc")
+            && contents
+                .as_ref()
+                .ok()
+                .and_then(Option::as_deref)
+                .is_some_and(|b| {
+                    !b.iter().all(u8::is_ascii_whitespace)
+                        && serde_json::from_slice::<Value>(b).is_err()
+                });
         let mut info =
             json!({"target":label(client),"path":path,"detected":detected,"changed":false});
         if manual {
@@ -602,6 +607,39 @@ pub fn mcp(action: McpAction) -> Result<Value> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn blank_json_configs_install_and_disconnect() {
+        let entry = json!({"command":"furin","args":["mcp"]});
+        for bytes in [b"".as_slice(), b" \t\r\n", b"{}"] {
+            for key in ["mcpServers", "mcp"] {
+                assert_eq!(
+                    json_edit(Some(bytes), key, &entry, Action::Status)
+                        .unwrap()
+                        .0,
+                    "disconnected"
+                );
+                let installed = json_edit(Some(bytes), key, &entry, Action::Install)
+                    .unwrap()
+                    .1;
+                assert_eq!(
+                    json_edit(Some(&installed), key, &entry, Action::Status)
+                        .unwrap()
+                        .0,
+                    "connected"
+                );
+                let removed = json_edit(Some(&installed), key, &entry, Action::Uninstall)
+                    .unwrap()
+                    .1;
+                assert_eq!(
+                    json_edit(Some(&removed), key, &entry, Action::Status)
+                        .unwrap()
+                        .0,
+                    "disconnected"
+                );
+            }
+        }
+        assert!(json_edit(Some(b"{"), "mcpServers", &entry, Action::Status).is_err());
+    }
     #[test]
     fn config_conflicts_and_parse_errors_leave_file_intact() {
         let dir = tempfile::tempdir().unwrap();

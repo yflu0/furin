@@ -37,3 +37,28 @@ import Testing
   #expect(InterfaceLanguage.english.identifier(preferred: ["zh-CN"]) == "en")
   #expect(InterfaceLanguage.simplifiedChinese.text("Run Setup Guide") == "重新打开新手引导")
 }
+
+// The GUI delegates parsing to its bundled CLI. Exercise the same JSON response
+// for each on-disk configuration, including a malformed file that must survive.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["FURIN_TEST_CLI"] != nil))
+func integrationRowsReflectActualConfigContents() throws {
+  let cli = try #require(ProcessInfo.processInfo.environment["FURIN_TEST_CLI"])
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let config = root.appendingPathComponent("mcp_config.json")
+  for (contents, expected) in [("", "disconnected"), ("  \t\n", "disconnected"), ("{}", "disconnected"), ("{", "conflict")] {
+    try Data(contents.utf8).write(to: config)
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: cli)
+    process.arguments = ["--json", "mcp", "status", "--target", "agy", "--config", config.path]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    try process.run()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    #expect(process.terminationStatus == 0)
+    #expect(try decode(IntegrationList.self, data).files.first?.status == expected)
+    #expect(try Data(contentsOf: config) == Data(contents.utf8))
+  }
+}
