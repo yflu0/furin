@@ -1,0 +1,154 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag (for example v0.1.0). Defaults to the selected tag.
+        type: string
+      dry-run:
+        description: Build and verify the selected ref without publishing
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Validate release ref and versions
+        run: |
+          if [[ "$DRY_RUN" != true && "$GITHUB_REF" != "refs/tags/$TAG" ]]; then
+            echo "::error::Select the matching tag as the workflow ref to publish."
+            exit 1
+          fi
+          python - <<'PY'
+          import json, os, plistlib, re, tomllib
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          if not re.fullmatch(r"v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", tag):
+              raise SystemExit("Expected a release tag of the form vMAJOR.MINOR.PATCH")
+          versions = {
+              "Cargo.toml": tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"],
+              "packaging/Info.plist": plistlib.loads(Path("packaging/Info.plist").read_bytes())["CFBundleShortVersionString"],
+              "extension/chrome/manifest.json": json.loads(Path("extension/chrome/manifest.json").read_text())["version"],
+          }
+          for path, version in versions.items():
+              if tag != f"v{version}":
+                  raise SystemExit(f"{path} declares {version}, but the requested tag is {tag}")
+          PY
+      - uses: ./.github/actions/checks
+      - name: Check optional signing credentials
+        id: credentials
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+          KEY: ${{ secrets.NOTARY_KEY_P8 }}
+          KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          ISSUER: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          if [[ -n "$P12$PASSWORD" ]]; then
+            if [[ -z "$P12" || -z "$PASSWORD" ]]; then
+              echo "::error::Developer ID signing needs both P12 secrets."
+              exit 1
+            fi
+            echo 'sign=true' >> "$GITHUB_OUTPUT"
+          fi
+          if [[ -n "$KEY$KEY_ID$ISSUER" ]]; then
+            if [[ -z "$P12" || -z "$KEY" || -z "$KEY_ID" || -z "$ISSUER" ]]; then
+              echo "::error::Notarization needs Developer ID signing and all three notary secrets."
+              exit 1
+            fi
+            echo 'notarize=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Import Developer ID certificate
+        if: steps.credentials.outputs.sign == 'true'
+        uses: apple-actions/import-codesign-certs@63fff01cd422d4b7b855d40ca1e9d34d2de9427d # v3
+        with:
+          p12-file-base64: ${{ secrets.DEVELOPER_ID_P12 }}
+          p12-password: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+      - name: Build app and read back disk image
+        env:
+          SIGN: ${{ steps.credentials.outputs.sign }}
+        run: |
+          if [[ "$SIGN" == true ]]; then
+            CODESIGN_IDENTITY=$(security find-identity -v -p codesigning | awk '/"Developer ID Application:/ {print $2}')
+            if ! [[ "$CODESIGN_IDENTITY" =~ ^[[:xdigit:]]{40}$ ]]; then
+              echo "::error::Expected one valid Developer ID Application identity."
+              exit 1
+            fi
+            export CODESIGN_IDENTITY
+          fi
+          python -m pip install uv
+          scripts/build-app.sh
+          scripts/build-dmg.sh
+          if [[ "$SIGN" == true ]]; then
+            codesign --timestamp --sign "$CODESIGN_IDENTITY" "dist/Furin-${TAG#v}-arm64.dmg"
+          fi
+      - name: Notarize and staple disk image
+        if: steps.credentials.outputs.notarize == 'true'
+        env:
+          KEY: ${{ secrets.NOTARY_KEY_P8 }}
+          KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          ISSUER: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          umask 077
+          keyfile=$(mktemp "$RUNNER_TEMP/notary.XXXXXX")
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s\n' "$KEY" > "$keyfile"
+          dmg="dist/Furin-${TAG#v}-arm64.dmg"
+          xcrun notarytool submit "$dmg" --key "$keyfile" --key-id "$KEY_ID" --issuer "$ISSUER" --wait
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+      - name: Verify final image and checksum
+        working-directory: dist
+        run: |
+          version=${TAG#v}
+          dmg="Furin-$version-arm64.dmg"
+          hdiutil verify "$dmg"
+          mount=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount" && rmdir "$mount"' EXIT
+          codesign --verify --deep --strict "$mount/Furin.app"
+          test "$("$mount/Furin.app/Contents/Resources/bin/furin" --version)" = "furin $version"
+          # Signing and stapling change the bytes after build-dmg writes its checksum.
+          shasum -a 256 "$dmg" > "$dmg.sha256"
+          shasum -a 256 -c "$dmg.sha256"
+      - name: Save verified release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: furin-${{ env.TAG }}
+          path: |
+            dist/*.dmg
+            dist/*.sha256
+          if-no-files-found: error
+      - name: Publish GitHub Release
+        if: env.DRY_RUN != 'true'
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dmg="Furin-${TAG#v}-arm64.dmg"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$dmg" "$dmg.sha256" --clobber
+          else
+            gh release create "$TAG" "$dmg" "$dmg.sha256" --verify-tag --generate-notes --title "Furin $TAG"
+          fi

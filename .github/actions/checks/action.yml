@@ -1,0 +1,56 @@
+name: Check Furin
+description: Test the workspace and macOS helper and validate distribution files.
+runs:
+  using: composite
+  steps:
+    - name: Check Apple Silicon and install Rust stable with Clippy
+      shell: bash
+      run: |
+        test "$(uname -m)" = arm64
+        export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+        echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+        swift --version
+        rustup toolchain install stable --profile minimal --component clippy
+        echo 'RUSTUP_TOOLCHAIN=stable' >> "$GITHUB_ENV"
+        cargo +stable clippy --version
+    - name: Cache Cargo downloads
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+        restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+    - name: Identify Swift toolchain
+      id: swift
+      shell: bash
+      run: |
+        digest=$({ swift --version; xcodebuild -version; xcrun --show-sdk-build-version; } | shasum -a 256)
+        echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
+    - name: Cache Swift build
+      uses: actions/cache@v4
+      with:
+        path: macos/FurinSense/.build
+        key: swift-${{ runner.arch }}-${{ steps.swift.outputs.digest }}-${{ hashFiles('macos/FurinSense/**/*.swift', 'macos/FurinSense/Sources/**/Resources/**') }}
+    - name: Rust tests
+      shell: bash
+      run: cargo test --workspace --locked
+    - name: Strict Clippy
+      shell: bash
+      run: cargo clippy --workspace --all-targets --locked -- -D warnings
+    - name: Swift tests
+      shell: bash
+      working-directory: macos/FurinSense
+      run: swift test
+    - name: Repository privacy
+      shell: bash
+      run: scripts/check-privacy.sh
+    - name: Homebrew cask
+      shell: bash
+      run: |
+        cask=packaging/homebrew/Casks/furin.rb
+        ruby -c "$cask"
+        if command -v brew >/dev/null; then
+          # Preserve the explicit minimum macOS version in the distributed cask.
+          brew style --except-cops Homebrew/OSDependsOn "$cask"
+        fi
