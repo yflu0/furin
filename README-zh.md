@@ -25,14 +25,14 @@
 
 V0.1 支持 **Apple Silicon 和 macOS Sonoma 14 及以上版本**。浏览器探针支持 Chrome/Chromium；文件和命令探针无需安装浏览器扩展或获取录屏权限。
 
-**DMG 安装。** 将镜像和校验文件下载到同一目录，再运行以下命令。[v0.1.0 发布页](https://github.com/yflu0/furin/releases/tag/v0.1.0)
+**DMG 安装。** 将镜像和校验文件下载到同一目录，再运行以下命令。[v0.1.1 发布页](https://github.com/yflu0/furin/releases/tag/v0.1.1)
 
 ```sh
-shasum -a 256 -c Furin-0.1.0-arm64.dmg.sha256
-open Furin-0.1.0-arm64.dmg
+shasum -a 256 -c Furin-0.1.1-arm64.dmg.sha256
+open Furin-0.1.1-arm64.dmg
 ```
 
-v0.1.0 使用 ad-hoc 签名。核对校验和后，如果 macOS 在首次启动时拦截应用，请前往「系统设置 → 隐私与安全性」，为 Furin 选择「仍要打开」。
+如果安装的是 ad-hoc 签名构建，核对校验和后仍被 macOS 拦截，请前往「系统设置 → 隐私与安全性」，为 Furin 选择「仍要打开」。
 
 把 `Furin.app` 拖入“应用程序”，推出镜像，首次双击 Furin 打开引导。设置中可切换语言与程序坞图标。关窗后可从菜单栏的风铃重新打开；退出菜单栏应用后，后台任务继续运行。在 Setup 页可将 CLI 链接到 `~/.local/bin`。可将第一行加入 shell 配置。
 

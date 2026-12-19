@@ -25,14 +25,14 @@ Furin lets an agent hand a condition and deadline to a local daemon. For example
 
 V0.1 targets **Apple Silicon, macOS Sonoma 14 or later**, and Chrome/Chromium for browser observations. Filesystem and command watches work without browser integration or screen recording permission.
 
-**DMG.** Download the disk image and its checksum file into the same directory, then run the commands below. [v0.1.0 release](https://github.com/yflu0/furin/releases/tag/v0.1.0)
+**DMG.** Download the disk image and its checksum file into the same directory, then run the commands below. [v0.1.1 release](https://github.com/yflu0/furin/releases/tag/v0.1.1)
 
 ```sh
-shasum -a 256 -c Furin-0.1.0-arm64.dmg.sha256
-open Furin-0.1.0-arm64.dmg
+shasum -a 256 -c Furin-0.1.1-arm64.dmg.sha256
+open Furin-0.1.1-arm64.dmg
 ```
 
-The v0.1.0 app is ad-hoc signed. If macOS blocks its first launch after you verify the checksum, choose **Open Anyway** for Furin in System Settings → Privacy & Security.
+For an ad-hoc signed build, if macOS blocks the first launch after you verify the checksum, choose **Open Anyway** for Furin in System Settings → Privacy & Security.
 
 Drag `Furin.app` to Applications and eject the image. Double-click Furin to open the setup guide. Settings controls the interface language and Dock icon. Close the window to keep the wind chime in the menu bar. Quitting the menu bar app leaves background watches running. Setup can install the CLI link in `~/.local/bin`. Add the following to your shell profile if you want it on PATH.
 
