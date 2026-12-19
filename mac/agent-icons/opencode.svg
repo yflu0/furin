@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs><clipPath id="oc"><rect x="1" y="1" width="62" height="62" rx="14"/></clipPath></defs>
+  <g clip-path="url(#oc)">
+    <rect width="64" height="64" fill="#131010"/>
+    <svg x="6" y="6" width="52" height="52" viewBox="0 0 512 512" fill="none">
+      <path d="M320 224V352H192V224H320Z" fill="#5A5858"/>
+      <path fill-rule="evenodd" clip-rule="evenodd" d="M384 416H128V96H384V416ZM320 160H192V352H320V160Z" fill="#FFFFFF"/>
+    </svg>
+  </g>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="none" stroke="#2D2A2A" stroke-width="2"/>
+</svg>

@@ -1,0 +1,117 @@
+import AppKit
+import SwiftUI
+import Combine
+
+private let reopen = Notification.Name("sh.furin.settings.reopen")
+
+@MainActor
+private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+  private let model = SettingsModel()
+  private var item: NSStatusItem?
+  private var window: NSWindow?
+  private var polling: Task<Void, Never>?
+  private let headline = NSMenuItem()
+  private var subscription: AnyCancellable?
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    DistributedNotificationCenter.default().addObserver(self, selector: #selector(show), name: reopen, object: nil)
+    let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    let icon = Bundle.main.url(forResource: "menubar-template", withExtension: "svg").flatMap(NSImage.init(contentsOf:))
+      ?? NSImage(systemSymbolName: "bell", accessibilityDescription: "Furin")
+    icon?.size = NSSize(width: 18, height: 18)
+    icon?.isTemplate = true
+    status.button?.image = icon
+    status.button?.setAccessibilityLabel("Furin")
+    let menu = NSMenu()
+    menu.delegate = self
+    menu.addItem(headline)
+    add("Open Furin Settings…", #selector(show), to: menu)
+    add("Refresh Status", #selector(refreshStatus), to: menu)
+    menu.addItem(.separator())
+    add("Open Logs Folder", #selector(logs), to: menu)
+    let quit = add("Quit Furin", #selector(quitApp), to: menu, key: "q")
+    quit.toolTip = "Background services and watches keep running."
+    status.menu = menu
+    item = status
+    // A main menu also supplies standard editing and window shortcuts to the accessory window.
+    let main = NSMenu()
+    for (title, commands) in [("Furin", [("Quit Furin", #selector(quitApp), "q")]),
+                              ("Edit", [("Copy", #selector(NSText.copy(_:)), "c"), ("Select All", #selector(NSText.selectAll(_:)), "a")]),
+                              ("Window", [("Close", #selector(NSWindow.performClose(_:)), "w")])] {
+      let submenu = NSMenu(title: title)
+      for (name, action, key) in commands {
+        let command = submenu.addItem(withTitle: name, action: action, keyEquivalent: key)
+        if action == #selector(quitApp) { command.target = self }
+      }
+      main.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = submenu
+    }
+    NSApp.mainMenu = main
+    subscription = model.$snapshot.sink { [weak self] _ in
+      Task { @MainActor in self?.updateHeadline() }
+    }
+    show()
+  }
+  @discardableResult private func add(_ title: String, _ action: Selector, to menu: NSMenu, key: String = "") -> NSMenuItem {
+    let row = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+    row.target = self
+    return row
+  }
+  private func updateHeadline() { headline.title = model.menuStatus }
+  func menuWillOpen(_ menu: NSMenu) { updateHeadline(); refreshStatus() }
+  @objc private func refreshStatus() { Task { await model.refresh(); updateHeadline() } }
+  @objc private func logs() { if !model.showData() { show() } }
+  @objc private func quitApp() { NSApp.terminate(nil) }
+  @objc private func show() {
+    if window == nil {
+      let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 460),
+                       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+      w.title = "Furin Settings"
+      w.contentView = NSHostingView(rootView: SettingsWindow(model: model))
+      w.contentMinSize = NSSize(width: 620, height: 420)
+      w.setContentSize(NSSize(width: 650, height: 460))
+      w.isReleasedWhenClosed = false
+      w.delegate = self
+      w.center()
+      window = w
+    }
+    window?.deminiaturize(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    window?.makeKeyAndOrderFront(nil)
+    startPolling()
+  }
+  private func startPolling() {
+    polling?.cancel()
+    polling = Task {
+      while !Task.isCancelled {
+        await model.refresh()
+        if model.page == .settings { await model.refreshServices() }
+        do { try await Task.sleep(for: .seconds(5)) } catch { return }
+      }
+    }
+  }
+  func windowWillClose(_ notification: Notification) { polling?.cancel() }
+  func windowDidMiniaturize(_ notification: Notification) { polling?.cancel() }
+  func windowDidDeminiaturize(_ notification: Notification) { startPolling() }
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { show(); return true }
+}
+
+// Only GUI launches contend for this lock. A launchd helper can serve alongside the UI.
+@_cdecl("FurinRunSettings")
+@MainActor public func runSettings() {
+  let path = FileManager.default.temporaryDirectory.appendingPathComponent("sh.furin.settings.lock").path
+  let fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+  guard fd >= 0 else { perror("Furin GUI lock"); return }
+  defer { close(fd) }
+  guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+    if errno == EWOULDBLOCK {
+      DistributedNotificationCenter.default().postNotificationName(reopen, object: nil, userInfo: nil, deliverImmediately: true)
+    } else { perror("Furin GUI lock") }
+    return
+  }
+  let app = NSApplication.shared
+  app.setActivationPolicy(.accessory)
+  let delegate = SettingsApp()
+  app.delegate = delegate
+  withExtendedLifetime(delegate) { app.run() }
+}

@@ -27,6 +27,7 @@ mounted=true
 test "$(readlink "$work/mount/Applications")" = /Applications
 cmp packaging/dmg-background.png "$work/mount/.background/dmg-background.png"
 image_app="$work/mount/Furin.app"
+test -s "$image_app/Contents/Frameworks/libFurinSettings.dylib"
 codesign --verify --deep --strict "$image_app"
 test "$("$image_app/Contents/Resources/bin/furin" --version)" = "furin $version"
 test "$("$image_app/Contents/Resources/bin/furind" --version)" = "furind $version"

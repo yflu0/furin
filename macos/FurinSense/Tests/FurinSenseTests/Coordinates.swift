@@ -35,3 +35,11 @@ import Testing
   let rows = try #require(result["lines"] as? [[String: Any]])
   #expect(rows.compactMap { $0["text"] as? String } == statusWords)
 }
+
+@Test func settingsLaunchRouting() {
+  #expect(opensSettings([]))
+  #expect(opensSettings(["-psn_0_123"]))
+  for args in [["serve"], ["windows"], ["--help"], ["-psn_0_123", "serve"], ["unknown"]] {
+    #expect(!opensSettings(args))
+  }
+}

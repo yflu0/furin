@@ -11,17 +11,20 @@ work=$(mktemp -d "$root/dist/.app.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 app="$work/Furin.app"
 resources="$app/Contents/Resources"
-mkdir -p "$app/Contents/MacOS" "$resources/bin" "$resources/chrome-extension"
+mkdir -p "$app/Contents/Frameworks" "$app/Contents/MacOS" "$resources/bin" "$resources/chrome-extension"
 # Rust panic locations and Swift source references can otherwise include the build user's home.
 export CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS:+$CARGO_ENCODED_RUSTFLAGS$'\x1f'}--remap-path-prefix=$root=/src/furin"$'\x1f'"--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 cargo build --release --locked --workspace --target aarch64-apple-darwin --target-dir target >&2
 swift_args=(--package-path macos/FurinSense -c release --arch arm64 -debug-info-format none -Xswiftc -file-prefix-map -Xswiftc "$root=/src/furin")
 swift build "${swift_args[@]}" >&2
 swift_bin=$(swift build "${swift_args[@]}" --show-bin-path)
+install -m 755 "$swift_bin/libFurinSettings.dylib" "$app/Contents/Frameworks/"
 install -m 755 "$swift_bin/FurinSense" "$app/Contents/MacOS/"
 install -m 755 target/aarch64-apple-darwin/release/{furin,furind} "$resources/bin/"
 install -m 644 packaging/Info.plist "$app/Contents/"
 install -m 644 mac/{Furin.icns,menubar-template.svg} "$resources/"
+mkdir -p "$resources/agent-icons"
+install -m 644 mac/agent-icons-png/{claude,codex,agy,pi,omp,opencode,cursor,other}.png "$resources/agent-icons/"
 install -m 644 extension/chrome/{manifest.json,reader.js,background.js} "$resources/chrome-extension/"
 install -m 644 LICENSE "$resources/"
 expected=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
@@ -29,7 +32,7 @@ test "$("$resources/bin/furin" --version)" = "furin $expected"
 identity=${CODESIGN_IDENTITY:--}
 sign=(--force --sign "$identity")
 if [[ $identity != - ]]; then sign+=(--options runtime --timestamp); fi
-for bin in "$resources/bin/furin" "$resources/bin/furind" "$app/Contents/MacOS/FurinSense"; do
+for bin in "$resources/bin/furin" "$resources/bin/furind" "$app/Contents/MacOS/FurinSense" "$app/Contents/Frameworks/libFurinSettings.dylib"; do
   test "$(lipo -archs "$bin")" = arm64
   strip -S -x "$bin"
   codesign "${sign[@]}" "$bin"
