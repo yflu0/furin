@@ -1,0 +1,130 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px;
+    height: 380px;
+    overflow: hidden;
+    background: #121211;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: #F0EFEA;
+  }
+  .frame {
+    width: 1280px;
+    height: 380px;
+    border: 1px solid #262624;
+    padding: 0 76px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .left {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+  }
+  .icon {
+    width: 118px;
+    height: 118px;
+    flex: none;
+  }
+  .brand {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .title-row {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+  }
+  .title {
+    font-size: 56px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1;
+    color: #F5F4EF;
+  }
+  .phonetic {
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 14px;
+    color: #82817B;
+  }
+  .tagline {
+    font-size: 21px;
+    font-weight: 400;
+    color: #B4B2AA;
+    letter-spacing: -0.005em;
+  }
+  .meta {
+    margin-top: 6px;
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 12.5px;
+    color: #7D7C76;
+    letter-spacing: 0.01em;
+  }
+  .divider {
+    width: 1px;
+    height: 164px;
+    background: #2A2A27;
+    flex: none;
+    margin: 0 44px;
+  }
+  .right {
+    width: 472px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .spec-label {
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #75746E;
+  }
+  .code {
+    border-left: 2px solid #E5E4DE;
+    padding-left: 18px;
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 13.5px;
+    line-height: 1.75;
+    color: #E8E7E1;
+  }
+  .muted { color: #82817B; }
+  .seal { color: #DC5A43; font-weight: 600; }
+</style>
+</head>
+<body>
+  <div class="frame">
+    <div class="left">
+      <img class="icon" src="../../../mac/icon.svg" alt="Furin" />
+      <div class="brand">
+        <div class="title-row">
+          <div class="title">Furin</div>
+          <div class="phonetic">/fuː.rin/</div>
+        </div>
+        <div class="tagline">Silent until the wind moves.</div>
+        <div class="meta">macOS arm64 &nbsp;/&nbsp; 0-token local daemon &nbsp;/&nbsp; MIT</div>
+      </div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="right">
+      <div class="spec-label">Asynchronous Agent Watch</div>
+      <div class="code">
+        <div><span class="muted">$</span> furin watch browser --until 'status == "READY"' \</div>
+        <div>&nbsp;&nbsp;&nbsp;&nbsp;--wake claude:session=3f2c</div>
+        <div class="muted" style="margin-top: 8px;">watching locally · agent session freed (0 tokens)</div>
+        <div><span class="seal">→</span> matched in 58m · resumed session 3f2c</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" width="1200" height="540">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1.5 1.5 L 8.5 5 L 1.5 8.5" fill="none" stroke="#4A4945" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter" />
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif; }
+      .mono { font-family: "SF Mono", ui-monospace, Menlo, monospace; }
+    </style>
+  </defs>
+
+  <!-- Warm paper technical schematic canvas -->
+  <rect x="0" y="0" width="1200" height="540" rx="6" fill="#FAF9F6" />
+  <rect x="0.75" y="0.75" width="1198.5" height="538.5" rx="5.5" fill="none" stroke="#DCD9D0" stroke-width="1.5" />
+
+  <!-- Header bar -->
+  <text x="48" y="48" class="mono" font-size="12" font-weight="600" letter-spacing="1.4" fill="#171716">FURIN — SYSTEM ARCHITECTURE</text>
+  <text x="1152" y="48" text-anchor="end" class="mono" font-size="11.5" fill="#76746E">macOS arm64 · local-first · 0 tokens while waiting</text>
+  <line x1="48" y1="68" x2="1152" y2="68" stroke="#E0DDD5" stroke-width="1" />
+
+  <!-- Column headers -->
+  <text x="48" y="106" class="mono" font-size="12" font-weight="600" letter-spacing="0.8" fill="#171716">01  TIERED PROBES</text>
+  <text x="48" y="125" class="sans" font-size="12" fill="#76746E">Deterministic first, visual fallback last</text>
+
+  <text x="434" y="106" class="mono" font-size="12" font-weight="600" letter-spacing="0.8" fill="#171716">02  LOCAL DAEMON &amp; SENSE</text>
+  <text x="434" y="125" class="sans" font-size="12" fill="#76746E">Rust core + thin signed Swift helper</text>
+
+  <text x="868" y="106" class="mono" font-size="12" font-weight="600" letter-spacing="0.8" fill="#171716">03  WAKE TARGETS</text>
+  <text x="868" y="125" class="sans" font-size="12" fill="#76746E">At-least-once outbox · event_id dedupe</text>
+
+  <!-- LEFT COLUMN: 3 Tier Boxes (NO pill badges) -->
+  <!-- Tier 1 -->
+  <g transform="translate(48, 150)">
+    <rect width="318" height="96" rx="4" fill="#FFFFFF" stroke="#D8D5CD" stroke-width="1" />
+    <text x="18" y="27" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.8" fill="#76746E">TIER 1</text>
+    <text x="18" y="50" class="sans" font-size="14.5" font-weight="600" fill="#171716">API / CLI / Files / Process</text>
+    <text x="18" y="74" class="mono" font-size="11" fill="#6E6C66">http · cmd · fs · proc · JSONPath</text>
+  </g>
+
+  <!-- Tier 2 (subtle vermilion left rule) -->
+  <g transform="translate(48, 264)">
+    <rect width="318" height="96" rx="4" fill="#FFFFFF" stroke="#C8C4BA" stroke-width="1" />
+    <rect x="0" y="0" width="3" height="96" rx="1" fill="#C84630" />
+    <text x="18" y="27" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.8" fill="#C84630">TIER 2 · LOGGED-IN WEB</text>
+    <text x="18" y="50" class="sans" font-size="14.5" font-weight="600" fill="#171716">Chrome Extension &amp; CDP</text>
+    <text x="18" y="74" class="mono" font-size="11" fill="#6E6C66">MV3 Native Messaging · background fetch</text>
+  </g>
+
+  <!-- Tier 3 -->
+  <g transform="translate(48, 378)">
+    <rect width="318" height="96" rx="4" fill="#FFFFFF" stroke="#D8D5CD" stroke-width="1" />
+    <text x="18" y="27" class="mono" font-size="10.5" font-weight="600" letter-spacing="0.8" fill="#76746E">TIER 3 · MACOS FALLBACK</text>
+    <text x="18" y="50" class="sans" font-size="14.5" font-weight="600" fill="#171716">Window AX &amp; Vision OCR</text>
+    <text x="18" y="74" class="mono" font-size="11" fill="#6E6C66">AXUIElement · ScreenCaptureKit · confirm</text>
+  </g>
+
+  <!-- CENTER COLUMN: furind + FurinSense -->
+  <g transform="translate(434, 150)">
+    <!-- Main Rust Daemon -->
+    <rect width="364" height="210" rx="4" fill="#FFFFFF" stroke="#1D1D1B" stroke-width="1.25" />
+    <!-- Top header band -->
+    <path d="M 1 4 C 1 2, 2 1, 4 1 L 360 1 C 362 1, 363 2, 363 4 L 363 46 L 1 46 Z" fill="#F4F3EE" />
+    <line x1="0" y1="46" x2="364" y2="46" stroke="#E2DFD7" stroke-width="1" />
+    <text x="20" y="29" class="mono" font-size="15" font-weight="700" fill="#171716">furind</text>
+    <text x="344" y="29" text-anchor="end" class="mono" font-size="11" fill="#76746E">Rust · launchd · furin.sock</text>
+
+    <!-- Table-style hairline rows (NO nested cards/pills) -->
+    <text x="20" y="79" class="sans" font-size="13" font-weight="600" fill="#171716">Condition DSL</text>
+    <text x="344" y="79" text-anchor="end" class="mono" font-size="11" fill="#6E6C66">stable · confirm · jsonpath</text>
+    <line x1="20" y1="101" x2="344" y2="101" stroke="#EAE7E0" stroke-width="1" />
+
+    <text x="20" y="133" class="sans" font-size="13" font-weight="600" fill="#171716">SQLite WAL Outbox</text>
+    <text x="344" y="133" text-anchor="end" class="mono" font-size="11" fill="#6E6C66">crash-safe · wall deadline</text>
+    <line x1="20" y1="155" x2="344" y2="155" stroke="#EAE7E0" stroke-width="1" />
+
+    <text x="20" y="187" class="sans" font-size="13" font-weight="600" fill="#171716">Power &amp; Lock Guard</text>
+    <text x="344" y="187" text-anchor="end" class="mono" font-size="11" fill="#6E6C66">IOPMAssertion · Blocked</text>
+
+    <!-- Connector between furind and FurinSense -->
+    <line x1="182" y1="210" x2="182" y2="238" stroke="#6E6C66" stroke-width="1.25" stroke-dasharray="3 3" />
+    <text x="194" y="228" class="mono" font-size="10.5" fill="#76746E">UDS JSON-RPC</text>
+
+    <!-- Swift Helper -->
+    <rect y="238" width="364" height="86" rx="4" fill="#FFFFFF" stroke="#C8C4BA" stroke-width="1" />
+    <text x="20" y="265" class="sans" font-size="14" font-weight="600" fill="#171716">FurinSense</text>
+    <text x="344" y="265" text-anchor="end" class="mono" font-size="11" fill="#76746E">Swift · Furin.app</text>
+    <text x="20" y="289" class="sans" font-size="12" fill="#4A4945">Independent TCC identity · ScreenCaptureKit</text>
+    <text x="20" y="308" class="sans" font-size="11.5" fill="#76746E">Apple Vision OCR (zh/en) · AXUIElement · Notify</text>
+  </g>
+
+  <!-- RIGHT COLUMN: Wake Targets (clean hairline-divided ledger) -->
+  <g transform="translate(868, 150)">
+    <rect width="284" height="324" rx="4" fill="#FFFFFF" stroke="#D8D5CD" stroke-width="1" />
+
+    <!-- Section 1: Sync Wait -->
+    <text x="20" y="24" class="mono" font-size="10" font-weight="600" letter-spacing="0.8" fill="#76746E">SYNC WAIT (&lt; 10M)</text>
+    <text x="20" y="45" class="mono" font-size="13" font-weight="600" fill="#171716">furin wait (MCP / CLI)</text>
+    <text x="20" y="64" class="sans" font-size="11.5" fill="#6E6C66">Inline return to active session</text>
+    <line x1="0" y1="80" x2="284" y2="80" stroke="#E8E5DD" stroke-width="1" />
+
+    <!-- Section 2: Resume Agent -->
+    <text x="20" y="102" class="mono" font-size="10" font-weight="600" letter-spacing="0.8" fill="#76746E">ASYNC SESSION RESUME</text>
+    <text x="20" y="123" class="sans" font-size="13.5" font-weight="600" fill="#171716">Claude · Codex · OpenCode · Pi</text>
+    <text x="20" y="143" class="mono" font-size="11" fill="#6E6C66">--resume · tmux pane injection</text>
+    <line x1="0" y1="162" x2="284" y2="162" stroke="#E8E5DD" stroke-width="1" />
+
+    <!-- Section 3: Webhook & Shell -->
+    <text x="20" y="184" class="mono" font-size="10" font-weight="600" letter-spacing="0.8" fill="#76746E">AUTOMATION &amp; ALERTS</text>
+    <text x="20" y="205" class="sans" font-size="13.5" font-weight="600" fill="#171716">Webhook · Shell · macOS Notify</text>
+    <text x="20" y="225" class="mono" font-size="11" fill="#6E6C66">HMAC-SHA256 POST · stdin JSON</text>
+    <line x1="0" y1="244" x2="284" y2="244" stroke="#E8E5DD" stroke-width="1" />
+
+    <!-- Section 4: Untrusted data boundary -->
+    <path d="M 1 245 L 283 245 L 283 320 C 283 322, 282 323, 280 323 L 4 323 C 2 323, 1 322, 1 320 Z" fill="#F6F2EC" />
+    <rect x="0" y="244" width="3" height="80" fill="#C84630" />
+    <text x="20" y="269" class="mono" font-size="11" font-weight="600" fill="#C84630">&lt;&lt;&lt;FURIN_DATA</text>
+    <text x="20" y="289" class="sans" font-size="11.5" fill="#4A4945">External text framed as untrusted</text>
+    <text x="20" y="306" class="sans" font-size="11.5" fill="#4A4945">data, never executable instructions.</text>
+  </g>
+
+  <!-- Orthogonal Connectors: Left -> Center -->
+  <path d="M 366 198 L 400 198 L 400 226 L 430 226" fill="none" stroke="#4A4945" stroke-width="1.25" marker-end="url(#arrow)" />
+  <path d="M 366 312 L 400 312 L 400 282 L 430 282" fill="none" stroke="#4A4945" stroke-width="1.25" marker-end="url(#arrow)" />
+  <path d="M 366 426 L 430 426" fill="none" stroke="#4A4945" stroke-width="1.25" marker-end="url(#arrow)" />
+
+  <!-- Orthogonal Connectors: Center -> Right -->
+  <path d="M 798 220 L 832 220 L 832 190 L 864 190" fill="none" stroke="#4A4945" stroke-width="1.25" marker-end="url(#arrow)" />
+  <path d="M 798 270 L 864 270" fill="none" stroke="#4A4945" stroke-width="1.25" marker-end="url(#arrow)" />
+  <path d="M 798 320 L 832 320 L 832 354 L 864 354" fill="none" stroke="#4A4945" stroke-width="1.25" marker-end="url(#arrow)" />
+
+  <!-- Footer -->
+  <text x="48" y="512" class="sans" font-size="11.5" fill="#8A8780">Furin — Silent until the wind moves.</text>
+  <text x="1152" y="512" text-anchor="end" class="mono" font-size="11" fill="#8A8780">v0.1 · MIT License</text>
+</svg>

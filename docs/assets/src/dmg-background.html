@@ -1,0 +1,84 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 660px;
+    height: 400px;
+    overflow: hidden;
+    background: #F4F3EF;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    color: #171716;
+  }
+  .wrap {
+    width: 660px;
+    height: 400px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 36px 56px 28px;
+  }
+  .head {
+    text-align: center;
+  }
+  .title {
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: #171716;
+  }
+  .sub {
+    margin-top: 5px;
+    font-size: 13px;
+    color: #706E68;
+  }
+  .stage {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 46px;
+  }
+  .slot {
+    width: 136px;
+    height: 136px;
+    border-radius: 28px;
+    background: rgba(23, 23, 22, 0.035);
+    border: 1px solid rgba(23, 23, 22, 0.08);
+  }
+  .arrow {
+    width: 64px;
+    height: 24px;
+  }
+  .foot {
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 11px;
+    color: #8A8780;
+    letter-spacing: 0.03em;
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="head">
+      <div class="title">Furin</div>
+      <div class="sub">Drag Furin.app into Applications</div>
+    </div>
+
+    <div class="stage">
+      <div class="slot"></div>
+      <svg class="arrow" viewBox="0 0 64 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <line x1="4" y1="12" x2="54" y2="12" stroke="#1D1D1B" stroke-width="1.75" stroke-linecap="round" />
+        <path d="M 46 5.5 L 55.5 12 L 46 18.5" stroke="#1D1D1B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <div class="slot"></div>
+    </div>
+
+    <div class="foot">Silent until the wind moves.</div>
+  </div>
+</body>
+</html>

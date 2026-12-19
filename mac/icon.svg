@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Tactile off-white ceramic/paper macOS icon base (no AI neon/glow) -->
+    <linearGradient id="paperBase" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#F7F6F2" />
+      <stop offset="100%" stop-color="#ECE9E1" />
+    </linearGradient>
+    <clipPath id="squircleClip">
+      <rect x="100" y="100" width="824" height="824" rx="185" ry="185" />
+    </clipPath>
+  </defs>
+
+  <!-- macOS App Icon Squircle (824x824 inside 1024x1024 HIG canvas) -->
+  <rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="url(#paperBase)" />
+
+  <g clip-path="url(#squircleClip)">
+    <!-- Subtle inner top highlight & hairline rim -->
+    <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" ry="183.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="3" />
+    <rect x="100.75" y="100.75" width="822.5" height="822.5" rx="184.25" ry="184.25" fill="none" stroke="#1A1A19" stroke-opacity="0.1" stroke-width="1.5" />
+
+    <!-- Hanging cord from top edge -->
+    <line x1="512" y1="100" x2="512" y2="278" stroke="#1D1D1B" stroke-width="14" stroke-linecap="butt" />
+
+    <!-- Small matte charcoal top ring/knot -->
+    <circle cx="512" cy="282" r="17" fill="#1D1D1B" />
+
+    <!-- Geometric Edo furin dome — pure matte charcoal ink silhouette -->
+    <path d="M 326 490
+             C 326 364, 396 290, 512 290
+             C 628 290, 698 364, 698 490
+             C 698 524, 678 544, 646 544
+             L 378 544
+             C 346 544, 326 524, 326 490 Z"
+          fill="#1D1D1B" />
+
+    <!-- Crisp negative-space rim cutout inside bottom lip -->
+    <ellipse cx="512" cy="542" rx="126" ry="14" fill="#F2F0EA" />
+
+    <!-- Inner cord + clapper bead -->
+    <line x1="512" y1="534" x2="512" y2="600" stroke="#1D1D1B" stroke-width="12" stroke-linecap="round" />
+    <circle cx="512" cy="604" r="24" fill="#1D1D1B" />
+
+    <!-- Slightly swaying matte vermilion tanzaku (paper slip) -->
+    <g transform="rotate(-7 512 604)">
+      <line x1="512" y1="628" x2="512" y2="664" stroke="#1D1D1B" stroke-width="10" stroke-linecap="round" />
+      <rect x="456" y="656" width="112" height="176" rx="14" fill="#C84630" />
+      <!-- Single minimal off-white punch hole at top of paper slip -->
+      <circle cx="512" cy="680" r="8" fill="#F3F1EB" />
+      <!-- Quiet vertical ink stroke -->
+      <line x1="512" y1="712" x2="512" y2="796" stroke="#F3F1EB" stroke-opacity="0.88" stroke-width="11" stroke-linecap="round" />
+    </g>
+  </g>
+</svg>
