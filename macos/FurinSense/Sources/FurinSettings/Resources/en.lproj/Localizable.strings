@@ -130,3 +130,20 @@
 "Repository" = "Repository";
 "Could not refresh permissions." = "Could not refresh permissions.";
 "If access is already on after an upgrade, remove the old app with −, add this copy with +, then click Refresh." = "If access is already on after an upgrade, remove the old app with −, add this copy with +, then click Refresh.";
+
+"About & Updates" = "About & Updates";
+"Check for Updates…" = "Check for Updates…";
+"Check for Updates" = "Check for Updates";
+"Checking…" = "Checking…";
+"Retry" = "Retry";
+"Furin is up to date." = "Furin is up to date.";
+"Furin %@ is available." = "Furin %@ is available.";
+"Open Release Page" = "Open Release Page";
+"Download DMG" = "Download DMG";
+"After replacing an unnotarized build, refresh permissions in Setup." = "After replacing an unnotarized build, refresh permissions in Setup.";
+"The update check timed out." = "The update check timed out.";
+"Could not reach GitHub. Check your connection." = "Could not reach GitHub. Check your connection.";
+"GitHub is limiting requests. Try again later." = "GitHub is limiting requests. Try again later.";
+"No stable release is available yet." = "No stable release is available yet.";
+"GitHub could not complete the update check." = "GitHub could not complete the update check.";
+"Could not read the release information." = "Could not read the release information.";

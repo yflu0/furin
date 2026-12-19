@@ -123,6 +123,15 @@ final class SettingsModel: ObservableObject {
     }
   }
   @Published var guideStep: Int? = UserDefaults.standard.bool(forKey: "hasCompletedOnboarding") ? nil : 0
+  @Published private(set) var updateState: UpdateState = .idle
+  @Published var revealUpdates = false
+
+  func checkForUpdates() {
+    guard updateState != .checking else { return }
+    updateState = .checking
+    Task { updateState = await UpdateChecker.check() }
+  }
+
   @Published var cliInstalled = false
   func finishGuide() {
     defaults.set(true, forKey: "hasCompletedOnboarding")

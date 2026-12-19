@@ -130,3 +130,20 @@
 "Repository" = "项目仓库";
 "Could not refresh permissions." = "未能刷新权限。";
 "If access is already on after an upgrade, remove the old app with −, add this copy with +, then click Refresh." = "覆盖升级后若系统开关已开启，请在系统设置中点 − 移除旧条目，再点 + 添加当前应用，随后点「刷新」。";
+
+"About & Updates" = "关于与更新";
+"Check for Updates…" = "检查更新…";
+"Check for Updates" = "检查更新";
+"Checking…" = "正在检查…";
+"Retry" = "重试";
+"Furin is up to date." = "Furin 已是最新版本。";
+"Furin %@ is available." = "发现新版本 Furin %@。";
+"Open Release Page" = "打开 Release 页面";
+"Download DMG" = "下载 DMG";
+"After replacing an unnotarized build, refresh permissions in Setup." = "覆盖安装未经公证的构建后，请在「接入」页刷新权限状态。";
+"The update check timed out." = "检查更新超时。";
+"Could not reach GitHub. Check your connection." = "无法连接 GitHub，请检查网络连接。";
+"GitHub is limiting requests. Try again later." = "GitHub 暂时限制了请求，请稍后重试。";
+"No stable release is available yet." = "目前没有可用的稳定版本。";
+"GitHub could not complete the update check." = "GitHub 暂时无法完成更新检查。";
+"Could not read the release information." = "无法读取版本发布信息。";

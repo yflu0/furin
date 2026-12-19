@@ -41,6 +41,7 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     add("Run Setup Guide", #selector(guide), to: menu)
     add("Refresh Status", #selector(refreshStatus), to: menu)
     menu.addItem(.separator())
+    add("Check for Updates…", #selector(checkForUpdates), to: menu)
     add("Open Logs Folder", #selector(logs), to: menu)
     let quit = add("Quit Furin", #selector(quitApp), to: menu, key: "q")
     quit.toolTip = model.t("Services keep running after you quit Furin.")
@@ -60,6 +61,13 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     }
     NSApp.mainMenu = main
     updateHeadline()
+  }
+  @objc private func checkForUpdates() {
+    model.guideStep = nil
+    model.page = .settings
+    model.revealUpdates = true
+    show()
+    model.checkForUpdates()
   }
   @objc private func guide() { model.guideStep = 0; show() }
   @discardableResult private func add(_ title: String, _ action: Selector, to menu: NSMenu, key: String = "") -> NSMenuItem {

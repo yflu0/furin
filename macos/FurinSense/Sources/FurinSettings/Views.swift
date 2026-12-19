@@ -23,7 +23,7 @@ struct SettingsWindow: View {
   private func t(_ key: String) -> String { model.t(key) }
   private let example = "furin watch fs /tmp/furin-ready --until 'exists()' --wake notify"
   @Environment(\.displayScale) private var scale
-  private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—" }
+  private var version: String { UpdateChecker.currentVersion }
   var body: some View {
     Group {
       if let step = model.guideStep {
@@ -41,18 +41,7 @@ struct SettingsWindow: View {
                   .disabled(model.refreshing)
                 Button { model.guideStep = 0 } label: { Label(t("Setup guide"), systemImage: "book") }
               }.padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 22)
-              ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                  switch model.page {
-                  case .status: overview(columns: geometry.size.width >= 690 ? 4 : 2)
-                  case .setup: setup
-                  case .settings: settings
-                  case .about: about
-                  }
-                  feedback
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                  .padding(.horizontal, 28).padding(.bottom, 28)
-              }.id(model.page)
+              pageContent(width: geometry.size.width)
             }
           }
         }
@@ -64,6 +53,27 @@ struct SettingsWindow: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .task(id: model.page) { await refresh() }
     .task(id: model.guideStep) { if model.guideStep != nil { await refresh() } }
+  }
+  private func pageContent(width: CGFloat) -> some View {
+    ScrollViewReader { reader in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 22) {
+          switch model.page {
+          case .status: overview(columns: width >= 690 ? 4 : 2)
+          case .setup: setup
+          case .settings: settings
+          case .about: about
+          }
+          feedback
+        }.frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 28).padding(.bottom, 28)
+      }.task(id: model.revealUpdates) {
+        if model.revealUpdates && model.page == .settings {
+          reader.scrollTo("updates", anchor: .top)
+          model.revealUpdates = false
+        }
+      }
+    }.id(model.page)
   }
   private var sidebar: some View {
     VStack(alignment: .leading, spacing: 22) {
@@ -384,6 +394,7 @@ struct SettingsWindow: View {
         }; Hairline()
         cli
       }
+      group("About & Updates") { UpdateDetails(model: model) }.id("updates")
     }
   }
   private var appIcon: some View {
