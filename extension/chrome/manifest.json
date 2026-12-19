@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Furin",
+  "version": "0.1.0",
+  "description": "Read-only browser observation for Furin.",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
+}

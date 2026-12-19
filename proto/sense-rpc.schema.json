@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FurinSense RPC v0.1",
+  "description": "UTF-8 JSON-RPC 2.0 over a mode-0600 Unix domain socket with same-user peer UID verification. One compact JSON object per newline. Clients send named params ({} for parameterless calls) and match the success result type to the outstanding method by id. Null error id denotes an unreadable request id.",
+  "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/success"}, {"$ref": "#/$defs/failure"}],
+  "$defs": {
+    "empty": {"type": "object", "maxProperties": 0},
+    "windowId": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+    "box": {
+      "description": "Normalized top-left origin in the target window. Width and height extend right and down.",
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": {"type": "number", "minimum": 0, "maximum": 1},
+        "y": {"type": "number", "minimum": 0, "maximum": 1},
+        "width": {"type": "number", "minimum": 0, "maximum": 1},
+        "height": {"type": "number", "minimum": 0, "maximum": 1}
+      },
+      "additionalProperties": false
+    },
+    "window": {
+      "type": "object",
+      "required": ["window_id", "bounds"],
+      "properties": {
+        "window_id": {"$ref": "#/$defs/windowId"},
+        "bounds": {
+          "type": "object",
+          "required": ["X", "Y", "Width", "Height"],
+          "properties": {
+            "X": {"type": "number"},
+            "Y": {"type": "number"},
+            "Width": {"type": "number"},
+            "Height": {"type": "number"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "pingResult": {
+      "type": "object",
+      "required": ["pong"],
+      "properties": {"pong": {"const": true}},
+      "additionalProperties": false
+    },
+    "windowsResult": {
+      "type": "object",
+      "required": ["windows"],
+      "properties": {"windows": {"type": "array", "items": {"$ref": "#/$defs/window"}}},
+      "additionalProperties": false
+    },
+    "locateResult": {
+      "type": "object",
+      "required": ["matches"],
+      "properties": {"matches": {"type": "array", "items": {"$ref": "#/$defs/box"}}},
+      "additionalProperties": false
+    },
+    "captureResult": {
+      "type": "object",
+      "required": ["png_base64", "width", "height"],
+      "properties": {
+        "png_base64": {"type": "string", "contentEncoding": "base64"},
+        "width": {"type": "integer", "minimum": 1},
+        "height": {"type": "integer", "minimum": 1}
+      },
+      "additionalProperties": false
+    },
+    "ax_readResult": {
+      "type": "object",
+      "required": ["role", "text"],
+      "properties": {"role": {"type": "string"}, "text": {"type": "string"}},
+      "additionalProperties": false
+    },
+    "notifyResult": {
+      "type": "object",
+      "required": ["accepted"],
+      "properties": {"accepted": {"type": "boolean"}},
+      "additionalProperties": false
+    },
+    "statusResult": {
+      "type": "object",
+      "required": ["screen_recording", "accessibility", "screen_locked"],
+      "properties": {
+        "screen_recording": {"type": "boolean"},
+        "accessibility": {"type": "boolean"},
+        "screen_locked": {"type": ["boolean", "null"]}
+      },
+      "additionalProperties": false
+    },
+    "request": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "method", "params"],
+      "properties": {
+        "jsonrpc": {"const": "2.0"},
+        "id": {"type": ["string", "integer"]},
+        "method": {"type": "string"},
+        "params": {"type": "object"}
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {"properties": {"method": {"const": "ping"}, "params": {"$ref": "#/$defs/empty"}}},
+        {"properties": {"method": {"const": "windows"}, "params": {"$ref": "#/$defs/empty"}}},
+        {
+          "properties": {
+            "method": {"const": "locate"},
+            "params": {
+              "type": "object",
+              "required": ["window_id", "text"],
+              "properties": {
+                "window_id": {"$ref": "#/$defs/windowId"},
+                "text": {"type": "string", "minLength": 1}
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "method": {"const": "capture"},
+            "params": {
+              "type": "object",
+              "required": ["window_id"],
+              "properties": {"window_id": {"$ref": "#/$defs/windowId"}, "region": {"$ref": "#/$defs/box"}},
+              "additionalProperties": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "method": {"const": "ax_read"},
+            "params": {
+              "type": "object",
+              "required": ["window_id"],
+              "properties": {"window_id": {"$ref": "#/$defs/windowId"}},
+              "additionalProperties": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "method": {"const": "notify"},
+            "params": {
+              "type": "object",
+              "required": ["title", "body"],
+              "properties": {"title": {"type": "string"}, "body": {"type": "string"}},
+              "additionalProperties": false
+            }
+          }
+        },
+        {"properties": {"method": {"const": "status"}, "params": {"$ref": "#/$defs/empty"}}}
+      ]
+    },
+    "success": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "result"],
+      "properties": {
+        "jsonrpc": {"const": "2.0"},
+        "id": {"type": ["string", "integer"]},
+        "result": {
+          "oneOf": [
+            {"$ref": "#/$defs/pingResult"},
+            {"$ref": "#/$defs/windowsResult"},
+            {"$ref": "#/$defs/locateResult"},
+            {"$ref": "#/$defs/captureResult"},
+            {"$ref": "#/$defs/ax_readResult"},
+            {"$ref": "#/$defs/notifyResult"},
+            {"$ref": "#/$defs/statusResult"}
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "failure": {
+      "type": "object",
+      "required": ["jsonrpc", "id", "error"],
+      "properties": {
+        "jsonrpc": {"const": "2.0"},
+        "id": {"type": ["integer", "string", "null"]},
+        "error": {
+          "type": "object",
+          "required": ["code", "message"],
+          "properties": {"code": {"type": "integer"}, "message": {"type": "string"}},
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

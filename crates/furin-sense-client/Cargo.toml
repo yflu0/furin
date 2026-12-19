@@ -1,0 +1,4 @@
+[package]
+name = "furin-sense-client"
+version.workspace = true
+edition.workspace = true

@@ -1,0 +1,11 @@
+[package]
+name = "furin-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "furin"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }

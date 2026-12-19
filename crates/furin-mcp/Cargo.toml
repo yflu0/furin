@@ -1,0 +1,4 @@
+[package]
+name = "furin-mcp"
+version.workspace = true
+edition.workspace = true

@@ -1,0 +1,7 @@
+[package]
+name = "furin-probes"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+furin-core.workspace = true
