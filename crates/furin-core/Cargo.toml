@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+schemars = "1"
 serde_json.workspace = true
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }

@@ -30,7 +30,7 @@ pub fn id(prefix: &str) -> String {
     format!("{prefix}_{}", ulid::Ulid::new())
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProbeSpec {
     Visual {
@@ -46,6 +46,7 @@ pub enum ProbeSpec {
     Http {
         url: String,
         method: String,
+        #[serde(default)]
         headers: Vec<(String, String)>,
         body: Option<String>,
         path: Option<String>,
@@ -56,6 +57,7 @@ pub enum ProbeSpec {
     },
     Fs {
         path: PathBuf,
+        #[serde(default)]
         content: bool,
     },
     Proc {
@@ -63,7 +65,8 @@ pub enum ProbeSpec {
         name: Option<String>,
     },
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WindowTarget {
     pub window_id: Option<u32>,
     pub bundle_id: Option<String>,
@@ -71,13 +74,14 @@ pub struct WindowTarget {
     pub anchor: Option<String>,
     pub region: Option<[f64; 4]>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TabTarget {
     pub cdp: Option<String>,
     pub target_id: Option<String>,
     pub url_match: Option<String>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
 #[serde(tag = "op", content = "argument", rename_all = "snake_case")]
 pub enum BrowserRead {
     ListTabs,
@@ -100,7 +104,7 @@ impl ProbeSpec {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Wake {
     Webhook {
@@ -160,7 +164,19 @@ impl Job {
         Ok(())
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default, Ord, PartialOrd)]
+#[derive(
+    schemars::JsonSchema,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    Debug,
+    Default,
+    Ord,
+    PartialOrd,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Power {
     #[default]
