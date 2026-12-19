@@ -30,7 +30,7 @@ shasum -a 256 -c Furin-0.1.0-arm64.dmg.sha256
 open Furin-0.1.0-arm64.dmg
 ```
 
-Drag `Furin.app` to Applications and eject the image. Double-click Furin to open Settings. Close the window to keep the wind chime in the menu bar. Quitting the menu bar app leaves background watches running. Setup can install the CLI link in `~/.local/bin`. Add the following to your shell profile if you want it on PATH.
+Drag `Furin.app` to Applications and eject the image. Double-click Furin to open the setup guide. Settings controls the interface language and Dock icon. Close the window to keep the wind chime in the menu bar. Quitting the menu bar app leaves background watches running. Setup can install the CLI link in `~/.local/bin`. Add the following to your shell profile if you want it on PATH.
 
 ```sh
 export PATH="/Applications/Furin.app/Contents/Resources/bin:$PATH"
@@ -41,14 +41,14 @@ furin doctor --json
 
 **Homebrew.** Once a publisher has released the matching DMG and tap, install with `brew install --cask "${FURIN_TAP:?set FURIN_TAP to the published tap}/furin"`. The cask installs the app and links `furin` into PATH. This checkout includes a cask template with an owner placeholder and the verified local image checksum. [Cask template](packaging/homebrew/Casks/furin.rb)
 
-**Source.** Install Rust, the Apple Command Line Tools and a Swift 6 toolchain. From the checkout, run the commands below. The app build uses the committed artwork. Rendering artwork changes additionally requires Google Chrome and Node.js 20 or later.
+**Source.** Install Rust, the Apple Command Line Tools and a Swift 6 toolchain and `uv` (for the dmgbuild installer layout). From the checkout, run the commands below. The app build uses the committed artwork. Rendering artwork changes additionally requires Google Chrome and Node.js 20 or later.
 
 ```sh
 scripts/build-app.sh
 scripts/build-dmg.sh
 ```
 
-The outputs are in `dist/`. Local builds default to ad-hoc signing. A distributor can set `CODESIGN_IDENTITY` for a Developer ID build and notarize the final artifact before publication. The release report identifies the signing and operating-system checks performed. [Verification](docs/phase5-verification.md)
+The outputs are in `dist/`. Local builds default to ad-hoc signing. A distributor can set `CODESIGN_IDENTITY` for a Developer ID build and notarize the final artifact before publication. The release report identifies the signing and operating-system checks performed. [Verification](docs/phase7-verification.md)
 
 ## CLI quick start
 
@@ -59,14 +59,16 @@ furin probe fs Cargo.toml --json
 furin wait fs Cargo.toml --until 'exists()' --timeout 5s --json
 ```
 
-For a longer build, register a job and keep its returned ID. The following wakes the thread identified by the current Codex runtime when the result file appears.
+For a longer build, register a job and keep its returned ID. The following wakes the session identified by the submitting environment when the result file appears.
 
 ```sh
 furin watch fs build/result.json --until 'exists()' --every 5s --timeout 2h \
-  --wake "codex:${CODEX_THREAD_ID:?}" --cwd "$PWD"
+  --wake auto --cwd "$PWD"
 ```
 
 Use `furin get ID`, `furin logs ID` or `furin cancel ID`. A wait exits with 0 on match, 2 on timeout and 3 on error. Durable watches can resume Claude Code, Codex, OpenCode or Pi, write to tmux, post a webhook, invoke a shell receiver or send a macOS notification. Deduplicate deliveries by `event_id`. [CLI workflows](skills/furin/SKILL.md)
+
+Use `--wake auto` in an agent session, or `"wake":[{"kind":"auto"}]` in MCP. Furin resolves the submitting environment in this order: Orca session, Paseo agent, tmux pane, standalone Codex thread. Explicit destinations are `orca:<session-id>` and `paseo:<agent-id>`. Orca delivery honors `ORCA_CLI_COMMAND` and non-local `ORCA_ENVIRONMENT`. In Herdr, use a known pane or its outer CLI via `shell:`. In T3 Code or a desktop IDE without a wake API, use a short `wait`, or a long watch with `notify`, `webhook:` or `shell:`. A bare CLI resume can collide with a session owned by an outer UI.
 
 ## MCP and agent skills
 

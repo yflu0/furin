@@ -30,7 +30,7 @@ shasum -a 256 -c Furin-0.1.0-arm64.dmg.sha256
 open Furin-0.1.0-arm64.dmg
 ```
 
-把 `Furin.app` 拖入“应用程序”，推出镜像，双击 Furin 打开设置。关窗后可从菜单栏的风铃重新打开；退出菜单栏应用后，后台任务继续运行。在 Setup 页可将 CLI 链接到 `~/.local/bin`。可将第一行加入 shell 配置。
+把 `Furin.app` 拖入“应用程序”，推出镜像，首次双击 Furin 打开引导。设置中可切换语言与程序坞图标。关窗后可从菜单栏的风铃重新打开；退出菜单栏应用后，后台任务继续运行。在 Setup 页可将 CLI 链接到 `~/.local/bin`。可将第一行加入 shell 配置。
 
 ```sh
 export PATH="/Applications/Furin.app/Contents/Resources/bin:$PATH"
@@ -41,14 +41,14 @@ furin doctor --json
 
 **Homebrew 安装。** 发布者上传对应 DMG 并发布 tap 后，将 `FURIN_TAP` 设为该 tap 的名称，执行 `brew install --cask "${FURIN_TAP:?}/furin"`。Cask 安装应用并将 CLI 链接到 PATH。仓库中的模板保留了仓库所有者占位符，校验值对应本次实测镜像。[Cask 模板](packaging/homebrew/Casks/furin.rb)
 
-**从源码构建。** 安装 Rust、Apple Command Line Tools 和 Swift 6 工具链，在仓库根目录运行以下命令。
+**从源码构建。** 安装 Rust、Apple Command Line Tools 、Swift 6 工具链与 uv（用于生成镜像布局），在仓库根目录运行以下命令。
 
 ```sh
 scripts/build-app.sh
 scripts/build-dmg.sh
 ```
 
-应用与镜像在 `dist/` 中。构建直接使用已提交的视觉素材；重新渲染需要本机 Chrome 和 Node.js 20 或以上版本。默认使用 ad-hoc 本地签名。发布者可通过 `CODESIGN_IDENTITY` 指定 Developer ID 身份，并在发布前完成公证。[构建与验收记录](docs/phase5-verification.md)
+应用与镜像在 `dist/` 中。构建直接使用已提交的视觉素材；重新渲染需要本机 Chrome 和 Node.js 20 或以上版本。默认使用 ad-hoc 本地签名。发布者可通过 `CODESIGN_IDENTITY` 指定 Developer ID 身份，并在发布前完成公证。[构建与验收记录](docs/phase7-verification.md)
 
 ## CLI 快速上手
 
@@ -63,10 +63,12 @@ furin wait fs Cargo.toml --until 'exists()' --timeout 5s --json
 
 ```sh
 furin watch fs build/result.json --until 'exists()' --every 5s --timeout 2h \
-  --wake "codex:${CODEX_THREAD_ID:?}" --cwd "$PWD"
+  --wake auto --cwd "$PWD"
 ```
 
 用 `furin get ID` 查询、`furin logs ID` 查看历史、`furin cancel ID` 取消。同步等待的退出码为 0（命中）、2（超时）、3（错误）。异步唤醒支持 Claude Code、Codex、OpenCode、Pi、tmux、Webhook、Shell 和 macOS 通知。接收端使用 `event_id` 去重。[操作示例](skills/furin/SKILL.md)
+
+在 Agent 会话中可用 `--wake auto`，MCP 对应 `"wake":[{"kind":"auto"}]`。提交时依次检查 Orca 会话、Paseo Agent、tmux 窗格和独立 Codex 线程。可显式指定 `orca:<session-id>` 或 `paseo:<agent-id>`；Orca 支持 `ORCA_CLI_COMMAND` 和非 local 的 `ORCA_ENVIRONMENT`。在 Herdr 中可指定已知窗格或通过 `shell:` 调用外层 CLI。T3 Code 等无外部唤醒接口的桌面 IDE 可用短时 `wait`，长时监听配 `notify`、`webhook:` 或 `shell:`。后台直接恢复裸 CLI 会与外层界面争用会话。
 
 ## MCP 与 Agent Skill
 
