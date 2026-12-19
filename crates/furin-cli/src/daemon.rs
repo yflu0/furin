@@ -91,7 +91,7 @@ pub async fn ensure_daemon(root: &Path) -> Result<()> {
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {}
         Err(e) => return Err(e.into()),
     }
-    let mut process = std::process::Command::new(std::env::current_exe()?);
+    let mut process = std::process::Command::new(crate::bundle::daemon_executable()?);
     use std::os::unix::process::CommandExt;
     // Detach from the invoking terminal; launchd runs the foreground entry directly.
     unsafe {

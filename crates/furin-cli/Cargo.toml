@@ -1,5 +1,6 @@
 [package]
 name = "furin-cli"
+default-run = "furin"
 version.workspace = true
 edition.workspace = true
 

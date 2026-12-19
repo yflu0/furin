@@ -1,5 +1,5 @@
 mod bridge;
-mod daemon;
+use furin_cli::daemon;
 mod install;
 mod service;
 use anyhow::{bail, ensure, Context, Result};

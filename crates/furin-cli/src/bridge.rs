@@ -146,7 +146,11 @@ pub fn install(root: &Path, id: Option<&str>, dir: Option<&Path>) -> Result<Valu
         Some(path) => path.join("sh.furin.bridge.json"),
         None => manifest()?,
     };
-    let extension = root.join("chrome");
+    let bundled = furin_cli::bundle::locate(&std::env::current_exe()?)?;
+    let extension = match &bundled {
+        Some(bundle) => bundle.extension.clone(),
+        None => root.join("chrome"),
+    };
     let assets = [
         (
             "manifest.json",
@@ -163,11 +167,20 @@ pub fn install(root: &Path, id: Option<&str>, dir: Option<&Path>) -> Result<Valu
     ];
 
     for (name, data) in assets {
-        crate::install::owned_file(&extension.join(name), data, true)?;
+        if bundled.is_some() {
+            ensure!(
+                fs::read(extension.join(name))? == data,
+                "bundled extension differs from this executable"
+            );
+        } else {
+            crate::install::owned_file(&extension.join(name), data, true)?;
+        }
     }
     let Some(id) = id else {
-        for (name, data) in assets {
-            crate::install::owned_file(&extension.join(name), data, false)?;
+        if bundled.is_none() {
+            for (name, data) in assets {
+                crate::install::owned_file(&extension.join(name), data, false)?;
+            }
         }
         return Ok(
             json!({"extension_dir":extension,"instructions":"Load extension_dir unpacked in chrome://extensions, then run furin extension install --extension-id ID with its displayed ID."}),
@@ -183,8 +196,10 @@ pub fn install(root: &Path, id: Option<&str>, dir: Option<&Path>) -> Result<Valu
         ),
         None => atomic(&shim, script.as_bytes(), 0o700)?,
     }
-    for (name, data) in assets {
-        crate::install::owned_file(&extension.join(name), data, false)?;
+    if bundled.is_none() {
+        for (name, data) in assets {
+            crate::install::owned_file(&extension.join(name), data, false)?;
+        }
     }
     crate::install::owned_file(&file, &bytes, false)?;
     Ok(

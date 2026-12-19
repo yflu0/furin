@@ -50,7 +50,11 @@ fn helper(home: &Path) -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("FURIN_SENSE_BIN") {
         candidates.push(PathBuf::from(path));
     }
-    candidates.push(std::env::current_exe()?.with_file_name("FurinSense"));
+    let exe = std::env::current_exe()?;
+    if let Some(bundle) = furin_cli::bundle::locate(&exe)? {
+        candidates.push(bundle.helper);
+    }
+    candidates.push(exe.with_file_name("FurinSense"));
     for base in [home.join("Applications"), PathBuf::from("/Applications")] {
         candidates.push(base.join("Furin.app/Contents/MacOS/FurinSense"));
     }
@@ -134,7 +138,7 @@ async fn manage_one(
             let executable = if is_sense {
                 helper(home)?
             } else {
-                std::env::current_exe()?
+                furin_cli::bundle::daemon_executable()?
             };
             let mut p = Dictionary::new();
             p.insert("Label".into(), name.clone().into());
