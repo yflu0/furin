@@ -9,6 +9,8 @@ func topLeftBox(_ box: CGRect) -> [CGFloat] {
 
 let statusWords = ["构建中", "打包成功", "Build Failed", "Success"]
 
+private let knownLabels = statusWords + ["Building", "Build Succeeded"]
+
 func statusImage(scale: Int = 2) throws -> CGImage {
   let width = 800
   let height = 460
@@ -42,7 +44,7 @@ func recognize(
   let request = VNRecognizeTextRequest()
   request.recognitionLevel = .accurate
   request.recognitionLanguages = languages
-  request.customWords = vocabulary ? statusWords : []
+  request.customWords = vocabulary ? knownLabels : []
   request.usesLanguageCorrection = correction
   let start = DispatchTime.now().uptimeNanoseconds
   try VNImageRequestHandler(cgImage: image).perform([request])
@@ -95,12 +97,12 @@ func recognizeStatus(_ image: CGImage) throws -> [String: Any] {
   let unresolved = rows.indices.filter {
     guard let text = rows[$0]["text"] as? String else { return false }
     return text.range(of: "[A-Za-z]", options: .regularExpression) != nil
-      && !statusWords.contains(text)
+      && !knownLabels.contains(text)
   }
   if !unresolved.isEmpty {
     let english = try recognize(image, languages: ["en-US"], correction: true, vocabulary: true)
     for line in english["lines"] as? [[String: Any]] ?? [] {
-      guard let candidate = line["text"] as? String, statusWords.contains(candidate),
+      guard let candidate = line["text"] as? String, knownLabels.contains(candidate),
         let box = rect(line)
       else { continue }
       for index in unresolved {

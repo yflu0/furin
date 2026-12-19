@@ -6,10 +6,12 @@ app.setActivationPolicy(.accessory)
 let rect = NSRect(x: 140, y: 180, width: 620, height: 340)
 let window = NSWindow(
   contentRect: rect, styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
+window.animationBehavior = .none
 window.title = "Furin verification fixture"
 window.backgroundColor = .white
 var labels = [NSTextField]()
-for (index, text) in ["构建中", "打包成功", "Build Failed", "Success"].enumerated() {
+let words = CommandLine.arguments.contains("--build-status") ? ["Building"] : ["构建中", "打包成功", "Build Failed", "Success"]
+for (index, text) in words.enumerated() {
   let label = NSTextField(labelWithString: text)
   label.textColor = .black
   label.font = NSFont.systemFont(ofSize: 38)
@@ -20,10 +22,12 @@ for (index, text) in ["构建中", "打包成功", "Build Failed", "Success"].en
 window.orderFrontRegardless()
 let cover = NSWindow(
   contentRect: window.frame, styleMask: .borderless, backing: .buffered, defer: false)
+cover.animationBehavior = .none
 cover.backgroundColor = .blue
 func state(_ command: String) {
   switch command {
   case "cover": cover.orderFrontRegardless()
+  case "succeed": labels[0].stringValue = "Build Succeeded"
   case "clear": cover.orderOut(nil)
   case "move":
     for label in labels {
