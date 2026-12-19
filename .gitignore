@@ -1,0 +1,9 @@
+/target/
+.build/
+.swiftpm/
+*.dmg
+*.app/
+.DS_Store
+*.db
+*.db-wal
+*.db-shm
