@@ -24,6 +24,31 @@ fn sample_delay(interval: i64, jitter_pct: u8, failures: u32) -> i64 {
     (i128::from(backoff) * (10_000 + i128::from(jitter_pct) * i128::from(offset)) / 10_000)
         .clamp(1, i128::from(i64::MAX)) as i64
 }
+// Browser responses may contain credentials. Only pass a build artifact basename to a wake;
+// paths, URLs, arbitrary response bodies and headers stay out of durable events and logs.
+fn browser_build_result(probe: &crate::ProbeSpec, sample: &Observation) -> Option<Value> {
+    if !matches!(
+        probe,
+        crate::ProbeSpec::Browser {
+            read: crate::BrowserRead::Fetch(_),
+            ..
+        }
+    ) {
+        return None;
+    }
+    let name = sample.value.get("json")?.get("artifact")?.as_str()?;
+    if name.is_empty()
+        || name.len() > 255
+        || name.starts_with('.')
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b" ._+-()".contains(&c))
+    {
+        return None;
+    }
+    Some(json!({"artifact":name}))
+}
+
 pub struct Store {
     db: Connection,
     vault: crate::vault::Vault,
@@ -47,6 +72,7 @@ impl Store {
  CREATE INDEX IF NOT EXISTS job_samples ON observations(job,seq);
  CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY,job TEXT NOT NULL REFERENCES jobs ON DELETE CASCADE,payload TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS deliveries(event TEXT NOT NULL REFERENCES events ON DELETE CASCADE,target INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next INTEGER NOT NULL,done INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(event,target));
+ CREATE TABLE IF NOT EXISTS wake_values(event TEXT PRIMARY KEY REFERENCES events ON DELETE CASCADE,cipher BLOB NOT NULL);
  CREATE INDEX IF NOT EXISTS pending_delivery ON deliveries(done,next);")?;
         let vault = crate::vault::Vault::open(root)?;
         let store = Self { db, dir, vault };
@@ -236,7 +262,16 @@ impl Store {
             )?;
             tx.execute("DELETE FROM observations WHERE job=?1 AND seq <= (SELECT seq FROM observations WHERE job=?1 ORDER BY seq DESC LIMIT 1 OFFSET 200)",[job])?;
             if h.observe(c, o, spec.confirm, spec.cooldown) {
-                Self::event(&tx, job, spec, "matched", summary)?;
+                let event = Self::event(&tx, job, spec, "matched", summary)?;
+                if !spec.wake.is_empty() {
+                    if let Some(value) = browser_build_result(&spec.probe, o) {
+                        let cipher = self.vault.seal(&event, serde_json::to_vec(&value)?)?;
+                        tx.execute(
+                            "INSERT INTO wake_values(event,cipher) VALUES(?,?)",
+                            params![event, cipher],
+                        )?;
+                    }
+                }
                 if !spec.repeat {
                     state = "matched";
                 }
@@ -357,26 +392,40 @@ impl Store {
         )
     }
     pub fn deliveries(&self, t: i64, limit: usize) -> Result<Vec<Delivery>> {
-        let mut q=self.db.prepare("SELECT e.payload,d.target,d.attempts FROM deliveries d JOIN events e ON e.id=d.event WHERE done=0 AND next<=? ORDER BY next,d.rowid LIMIT ?")?;
+        let mut q=self.db.prepare("SELECT e.payload,d.target,d.attempts,v.cipher FROM deliveries d JOIN events e ON e.id=d.event LEFT JOIN wake_values v ON v.event=e.id WHERE done=0 AND next<=? ORDER BY next,d.rowid LIMIT ?")?;
         let rows = q.query_map(params![t, limit as i64], |r| {
-            Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?))
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get::<_, Option<Vec<u8>>>(3)?,
+            ))
         })?;
         rows.map(|r| {
-            let (e, target, attempts) = r?;
+            let (e, target, attempts, cipher) = r?;
+            let mut event: Event = serde_json::from_str(&e)?;
+            if let Some(mut bytes) = cipher {
+                event.result["value"]["json"] = self.vault.read(&event.event_id, &mut bytes)?;
+            }
             Ok(Delivery {
-                event: serde_json::from_str(&e)?,
+                event,
                 target,
                 attempts,
             })
         })
         .collect()
     }
-    pub fn acknowledge(&self, d: &Delivery, success: bool) -> Result<()> {
+    pub fn acknowledge(&mut self, d: &Delivery, success: bool) -> Result<()> {
         let backoff = 250i64 * (1 << d.attempts.clamp(0, 10));
-        self.db.execute(
+        let tx = self.db.transaction()?;
+        tx.execute(
             "UPDATE deliveries SET done=?,next=?,attempts=attempts+1 WHERE event=? AND target=?",
             params![success, now() + backoff, d.event.event_id, d.target],
         )?;
+        if success {
+            tx.execute("DELETE FROM wake_values WHERE event=?1 AND NOT EXISTS(SELECT 1 FROM deliveries WHERE event=?1 AND done=0)", [&d.event.event_id])?;
+        }
+        tx.commit()?;
         Ok(())
     }
     pub fn purge(&mut self) -> Result<usize> {

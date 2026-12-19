@@ -122,3 +122,57 @@ fn delivery_insert_failure_rolls_back_match_and_observation() {
     s.sample(&id, &spec, &c, Some(&o)).unwrap();
     assert_eq!(s.get(&id).unwrap()["event"]["kind"], "matched");
 }
+
+#[test]
+fn browser_artifact_survives_restart_only_for_pending_deliveries() {
+    use furin_core::{BrowserRead, TabTarget};
+    let root = tempdir().unwrap();
+    let mut store = Store::open(root.path()).unwrap();
+    let mut spec = job();
+    spec.probe = ProbeSpec::Browser {
+        tab: TabTarget {
+            cdp: None,
+            target_id: Some("tab".into()),
+            url_match: None,
+        },
+        read: BrowserRead::Fetch("/api/status".into()),
+    };
+    spec.confirm = 1;
+    spec.condition = "json($.state) == \"READY\"".into();
+    spec.wake = vec![Wake::Notify, Wake::Notify];
+    let id = store.add(&spec).unwrap();
+    let observation = Observation::new(
+        json!({"json":{"state":"READY","artifact":"example-1.dmg","cookie":"private-example"}}),
+        None,
+    );
+    store
+        .sample(
+            &id,
+            &spec,
+            &Condition::parse(&spec.condition).unwrap(),
+            Some(&observation),
+        )
+        .unwrap();
+    drop(store);
+    let mut store = Store::open(root.path()).unwrap();
+    let deliveries = store.deliveries(now() + 1, 2).unwrap();
+    assert_eq!(deliveries.len(), 2);
+    assert_eq!(
+        deliveries[0].event.result["value"]["json"],
+        json!({"artifact":"example-1.dmg"})
+    );
+    assert!(!store.logs(&id).unwrap().to_string().contains("example"));
+    store.acknowledge(&deliveries[0], true).unwrap();
+    assert_eq!(
+        store.deliveries(now() + 1, 2).unwrap()[0].event.result["value"]["json"]["artifact"],
+        "example-1.dmg"
+    );
+    store.acknowledge(&deliveries[1], true).unwrap();
+    let db = rusqlite::Connection::open(root.path().join("state.db")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM wake_values", [], |r| r
+            .get::<_, i32>(0))
+            .unwrap(),
+        0
+    );
+}

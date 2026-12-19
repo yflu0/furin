@@ -54,7 +54,7 @@ impl Vault {
         out.extend(data);
         Ok(out)
     }
-    pub fn read(&self, id: &str, data: &mut [u8]) -> Result<crate::Job> {
+    pub fn read<T: serde::de::DeserializeOwned>(&self, id: &str, data: &mut [u8]) -> Result<T> {
         ensure!(data.len() >= 12, "invalid job configuration");
         let (nonce, cipher) = data.split_at_mut(12);
         let plain = self
