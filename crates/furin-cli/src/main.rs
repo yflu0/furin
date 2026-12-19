@@ -198,7 +198,9 @@ struct WatchArgs {
     /// Operator note to include when resuming work.
     #[arg(long)]
     context: Option<String>,
-    /// Repeat for multiple destinations: webhook:URL, shell:COMMAND, tmux:%N, notify or AGENT:SESSION.
+    /// Long waits: auto delivers to the live host, then falls back to session resume and notification if delivery fails.
+    /// Explicit routes: orca:ID, paseo:ID, tmux:%N, wezterm:PANE, kitty:WINDOW, iterm2:SESSION,
+    /// AGENT:SESSION, notify, webhook:URL or shell:COMMAND. Repeat for multiple destinations.
     #[arg(long)]
     wake: Vec<String>,
     #[arg(long)]
@@ -357,6 +359,18 @@ impl WatchArgs {
                 },
                 "tmux" => Wake::Tmux {
                     pane: target.into(),
+                    socket: None,
+                },
+                "wezterm" => Wake::Wezterm {
+                    pane: target.into(),
+                    socket: None,
+                },
+                "kitty" => Wake::Kitty {
+                    window: target.into(),
+                    listen_on: None,
+                },
+                "iterm2" => Wake::Iterm2 {
+                    session: target.into(),
                 },
                 "claude" | "codex" | "pi" | "opencode" => Wake::Agent {
                     program: kind.into(),

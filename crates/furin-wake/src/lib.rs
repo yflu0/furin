@@ -50,15 +50,71 @@ pub fn validate(w: &Wake) -> Result<()> {
                 && cwd.is_absolute(),
             "invalid agent target"
         ),
-        Wake::Tmux { pane } => ensure!(
-            pane.strip_prefix('%')
-                .is_some_and(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit())),
-            "expected tmux pane ID such as %1"
+        Wake::Live {
+            primary,
+            fallback_wake,
+        } => {
+            ensure!(
+                matches!(
+                    primary.as_ref(),
+                    Wake::Orca { .. }
+                        | Wake::Paseo { .. }
+                        | Wake::Tmux { .. }
+                        | Wake::Wezterm { .. }
+                        | Wake::Kitty { .. }
+                        | Wake::Iterm2 { .. }
+                ) && matches!(fallback_wake.as_ref(), Wake::Agent { .. } | Wake::Notify),
+                "invalid live delivery plan"
+            );
+            validate(primary)?;
+            validate(fallback_wake)?;
+        }
+        Wake::Wezterm { pane, socket } => {
+            ensure!(numeric(pane), "expected a numeric WezTerm pane ID");
+            validate_socket(socket.as_deref())?;
+        }
+        Wake::Kitty { window, listen_on } => {
+            ensure!(numeric(window), "expected a numeric Kitty window ID");
+            ensure!(
+                listen_on.as_deref().is_some_and(|v| v
+                    .strip_prefix("unix:")
+                    .is_some_and(|s| s.starts_with('/') || s.starts_with('@'))
+                    || v.strip_prefix("tcp:")
+                        .and_then(|s| s.parse::<std::net::SocketAddr>().ok())
+                        .is_some_and(|a| a.ip().is_loopback())),
+                "set KITTY_LISTEN_ON to the local remote-control socket"
+            );
+        }
+        Wake::Iterm2 { session } => ensure!(
+            !session.is_empty()
+                && session
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-'),
+            "invalid iTerm2 session ID"
         ),
+        Wake::Tmux { pane, socket } => {
+            validate_socket(socket.as_deref())?;
+            ensure!(
+                pane.strip_prefix('%')
+                    .is_some_and(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit())),
+                "expected tmux pane ID such as %1"
+            )
+        }
         Wake::Notify => {}
     };
     Ok(())
 }
+fn numeric(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+}
+fn validate_socket(socket: Option<&str>) -> Result<()> {
+    ensure!(
+        socket.is_none_or(|s| Path::new(s).is_absolute() && !s.chars().any(char::is_control)),
+        "expected an absolute socket path"
+    );
+    Ok(())
+}
+
 fn frame(value: &serde_json::Value) -> String {
     let data = value
         .to_string()
@@ -164,35 +220,63 @@ async fn send(http: &Client, target: &Wake, event: &Event) -> Result<()> {
             session,
             cwd,
         } => exec(&agent_args(program, session, &prompt(event)?)?, cwd, &[]).await?,
-        Wake::Tmux { pane } => {
-            // Collapse frame boundaries to spaces for one tmux submission. All event
-            // strings are JSON. Encode apostrophes inside those strings so a shell
-            // pane can print the message as one literal argument.
-            let message = prompt(event)?
-                .replace('\n', " ")
-                .replace(char::from(39), "\\u0027");
-            let literal = format!("printf '%s\\n' '{message}'");
-            let args = [
-                "tmux",
-                "send-keys",
-                "-t",
-                pane,
-                "-l",
-                &literal,
-                ";",
-                "send-keys",
-                "-t",
-                pane,
-                "Enter",
-            ]
-            .map(String::from);
-            exec(&args, Path::new("/"), &[]).await?;
+        Wake::Tmux { .. } | Wake::Wezterm { .. } | Wake::Kitty { .. } | Wake::Iterm2 { .. } => {
+            if let Wake::Kitty {
+                window,
+                listen_on: Some(socket),
+            } = target
+            {
+                // Kitty documents that send-text exits successfully even for a missing
+                // window. Query the same control socket and exact ID before writing.
+                let args = [
+                    "kitty",
+                    "@",
+                    "--to",
+                    socket,
+                    "ls",
+                    "--match",
+                    &format!("id:{window}"),
+                ]
+                .map(String::from);
+                let (status, out, _) = run_wake(&args, Path::new("/"), &[]).await?;
+                #[derive(serde::Deserialize)]
+                struct Window {
+                    id: u64,
+                }
+                #[derive(serde::Deserialize)]
+                struct Tab {
+                    windows: Vec<Window>,
+                }
+                #[derive(serde::Deserialize)]
+                struct OsWindow {
+                    tabs: Vec<Tab>,
+                }
+                ensure!(status.success(), "Kitty window lookup failed");
+                let windows: Vec<OsWindow> = serde_json::from_slice(&out)?;
+                let id = window.parse::<u64>()?;
+                ensure!(
+                    windows
+                        .iter()
+                        .flat_map(|w| &w.tabs)
+                        .flat_map(|t| &t.windows)
+                        .any(|w| w.id == id),
+                    "Kitty window closed"
+                );
+            }
+            let (argv, input) = terminal_command(target, event)?;
+            exec(&argv, Path::new("/"), &input).await?;
         }
+        Wake::Live { .. } => anyhow::bail!("the outbox must select a delivery stage"),
         Wake::Notify => {
+            let body = if event.kind == "resumed" {
+                format!("Background session completed for watch {}.", event.job)
+            } else {
+                prompt(event)?
+            };
             if furin_sense_client::root()?.join("sense.sock").exists() {
                 furin_sense_client::sense(
                     "notify",
-                    serde_json::json!({"title":"Furin","body":prompt(event)?}),
+                    serde_json::json!({"title":"Furin","body":body}),
                 )
                 .await?;
                 return Ok(());
@@ -200,7 +284,7 @@ async fn send(http: &Client, target: &Wake, event: &Event) -> Result<()> {
             let script =
                 "on run argv\ndisplay notification (item 1 of argv) with title \"Furin\"\nend run";
             exec(
-                &["/usr/bin/osascript", "-e", script, "--", &prompt(event)?].map(String::from),
+                &["/usr/bin/osascript", "-e", script, "--", &body].map(String::from),
                 Path::new("/"),
                 &[],
             )
@@ -208,4 +292,173 @@ async fn send(http: &Client, target: &Wake, event: &Event) -> Result<()> {
         }
     }
     Ok(())
+}
+
+const ITERM_WRITE: &str = r#"on run argv
+    if application id "com.googlecode.iterm2" is not running then error "iTerm2 is closed"
+    tell application id "com.googlecode.iterm2"
+        repeat with w in windows
+            repeat with t in tabs of w
+                repeat with s in sessions of t
+                    if unique id of s is (item 1 of argv) then
+                        tell s to write text (item 2 of argv)
+                        return
+                    end if
+                end repeat
+            end repeat
+        end repeat
+    end tell
+    error "session closed"
+end run"#;
+
+fn terminal_command(target: &Wake, event: &Event) -> Result<(Vec<String>, Vec<u8>)> {
+    // A pane may have returned to its shell. Submit one printable, quoted line.
+    // The targeted API supplies the sole Enter; observed data cannot add keystrokes.
+    let mut message = String::new();
+    for c in prompt(event)?.chars() {
+        match c {
+            '\n' => message.push(' '),
+            '\'' => message.push_str("\\u0027"),
+            c if c.is_control() => {
+                use std::fmt::Write;
+                write!(message, "\\u{:04x}", c as u32)?;
+            }
+            c => message.push(c),
+        }
+    }
+    // A shell treats the colon as a no-op. An agent receives a delivery notice,
+    // without an executable print command that could be mistaken for an example.
+    let line = format!(": 'Furin delivery to the active agent. Resume the pending task in this conversation using the following event. {message}'");
+    let mut input = Vec::new();
+    let argv = match target {
+        Wake::Tmux { pane, socket } => {
+            let mut args = vec!["tmux"];
+            if let Some(socket) = socket {
+                args.extend(["-S", socket]);
+            }
+            args.extend([
+                "send-keys",
+                "-t",
+                pane,
+                "-l",
+                &line,
+                ";",
+                "send-keys",
+                "-t",
+                pane,
+                "Enter",
+            ]);
+            args.into_iter().map(String::from).collect()
+        }
+        Wake::Wezterm { pane, socket } => {
+            let mut args = Vec::new();
+            if let Some(socket) = socket {
+                args.extend([
+                    "/usr/bin/env".into(),
+                    format!("WEZTERM_UNIX_SOCKET={socket}"),
+                ]);
+            }
+            args.extend(
+                [
+                    "wezterm",
+                    "cli",
+                    "--no-auto-start",
+                    "send-text",
+                    "--pane-id",
+                    pane,
+                    "--no-paste",
+                ]
+                .map(String::from),
+            );
+            input = format!("{line}\r").into_bytes();
+            args
+        }
+        Wake::Kitty {
+            window,
+            listen_on: Some(socket),
+        } => {
+            input = format!("{line}\r").into_bytes();
+            vec![
+                "kitty".into(),
+                "@".into(),
+                "--to".into(),
+                socket.clone(),
+                "send-text".into(),
+                "--match".into(),
+                format!("id:{window}"),
+                "--stdin".into(),
+            ]
+        }
+        Wake::Iterm2 { session } => [
+            "/usr/bin/osascript",
+            "-e",
+            ITERM_WRITE,
+            "--",
+            session,
+            &line,
+        ]
+        .map(String::from)
+        .to_vec(),
+        _ => anyhow::bail!("not a bound terminal target"),
+    };
+    Ok((argv, input))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pane_adapters_frame_one_literal_submission() {
+        let event = Event {
+            schema: "furin.event/v1".into(),
+            context: None,
+            condition: None,
+            event_id: "receipt".into(),
+            job: "watch".into(),
+            probe: "fs".into(),
+            kind: "matched".into(),
+            result: serde_json::json!("single quote ', newline\n and ESC\u{1b}"),
+            created_at: 0,
+            untrusted: true,
+        };
+        for target in [
+            Wake::Wezterm {
+                pane: "7".into(),
+                socket: None,
+            },
+            Wake::Kitty {
+                window: "8".into(),
+                listen_on: Some("unix:/tmp/control".into()),
+            },
+            Wake::Iterm2 {
+                session: "abc-123".into(),
+            },
+        ] {
+            validate(&target).unwrap();
+            let (argv, stdin) = terminal_command(&target, &event).unwrap();
+            let line = if stdin.is_empty() {
+                assert!(argv.iter().any(|arg| arg == "--"));
+                argv.last().unwrap().as_str()
+            } else {
+                std::str::from_utf8(&stdin)
+                    .unwrap()
+                    .strip_suffix('\r')
+                    .unwrap()
+            };
+            assert!(line.starts_with(": 'Furin delivery to the active agent."));
+            assert!(!line.chars().any(char::is_control));
+            let json = line
+                .split_once("<<<FURIN_DATA ")
+                .unwrap()
+                .1
+                .split_once(" FURIN_DATA>>>")
+                .unwrap()
+                .0;
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(json).unwrap()["result"],
+                event.result
+            );
+            assert!(!json.contains('\''));
+        }
+    }
 }

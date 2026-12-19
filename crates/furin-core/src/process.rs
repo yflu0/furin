@@ -41,6 +41,13 @@ fn build_path(current: &std::ffi::OsStr, home: Option<&Path>) -> Result<std::ffi
         .chain(home.map(|h| h.join(".local/bin")))
         .chain(["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin"].map(Into::into))
         .chain(home.map(|h| h.join(".cargo/bin")))
+        .chain(
+            [
+                "/Applications/WezTerm.app/Contents/MacOS",
+                "/Applications/kitty.app/Contents/MacOS",
+            ]
+            .map(Into::into),
+        )
         .chain(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(Into::into))
     {
         if dir.is_absolute() && !dirs.contains(&dir) {

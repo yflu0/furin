@@ -138,6 +138,22 @@ impl ProbeSpec {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Wake {
     Auto,
+    #[schemars(skip)]
+    Live {
+        primary: Box<Wake>,
+        fallback_wake: Box<Wake>,
+    },
+    Wezterm {
+        pane: String,
+        socket: Option<String>,
+    },
+    Kitty {
+        window: String,
+        listen_on: Option<String>,
+    },
+    Iterm2 {
+        session: String,
+    },
     Orca {
         session: String,
         command: Option<PathBuf>,
@@ -161,6 +177,7 @@ pub enum Wake {
     },
     Tmux {
         pane: String,
+        socket: Option<String>,
     },
     Notify,
 }

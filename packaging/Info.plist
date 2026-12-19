@@ -12,6 +12,7 @@
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>Send a watch result to the selected iTerm2 session.</string>
   <key>NSScreenCaptureUsageDescription</key><string>Read the selected window to detect visual status changes using local OCR.</string>
   <key>NSAccessibilityUsageDescription</key><string>Read accessibility labels and values in the window selected for a watch.</string>
 </dict></plist>

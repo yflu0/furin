@@ -118,8 +118,7 @@ pub async fn schedule(db: Db, runtime: impl Runtime, wake: Arc<Notify>) -> Resul
                 let db = db.clone();
                 let runtime = runtime.clone();
                 sends.spawn(async move {
-                    let success = runtime.deliver(&w, &d.event).await.is_ok();
-                    let r = db.lock().unwrap().acknowledge(&d, success);
+                    let r = dispatch(&db, &runtime, &w, &mut d).await;
                     (key, r)
                 });
             }
@@ -129,5 +128,132 @@ pub async fn schedule(db: Db, runtime: impl Runtime, wake: Arc<Notify>) -> Resul
         } else {
             Duration::from_millis(50)
         };
+    }
+}
+
+// Persist each transition before dispatching the next stage. Notification retries
+// can then survive a daemon restart without launching the headless agent again.
+async fn dispatch(
+    db: &Db,
+    runtime: &impl Runtime,
+    w: &Wake,
+    d: &mut crate::store::Delivery,
+) -> Result<()> {
+    let Wake::Live {
+        primary,
+        fallback_wake,
+    } = w
+    else {
+        let ok = runtime.deliver(w, &d.event).await.is_ok();
+        return db.lock().unwrap().acknowledge(d, ok);
+    };
+    let target = match d.stage.as_str() {
+        "primary" => primary.as_ref(),
+        "fallback" => fallback_wake.as_ref(),
+        "notify" => {
+            d.event.kind = "resumed".into();
+            &Wake::Notify
+        }
+        _ => anyhow::bail!("invalid delivery stage"),
+    };
+    let ok = runtime.deliver(target, &d.event).await.is_ok();
+    let mut store = db.lock().unwrap();
+    match (d.stage.as_str(), ok, target) {
+        ("primary", false, _) => store.advance_delivery(d, "fallback"),
+        ("fallback", true, Wake::Agent { .. }) => store.advance_delivery(d, "notify"),
+        _ => store.acknowledge(d, ok),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Power, Sample};
+    use serde_json::json;
+
+    #[derive(Clone, Default)]
+    struct Receiver(Arc<Mutex<Vec<String>>>);
+    impl Probe for Receiver {
+        fn sample(&self) -> Sample<'_> {
+            unreachable!()
+        }
+    }
+    impl Runtime for Receiver {
+        fn probe(&self, _: ProbeSpec) -> impl Probe + 'static {
+            self.clone()
+        }
+        async fn deliver(&self, target: &Wake, event: &Event) -> Result<()> {
+            let mut calls = self.0.lock().unwrap();
+            let phase = match target {
+                Wake::Wezterm { .. } => "live",
+                Wake::Agent { .. } => "agent",
+                Wake::Notify => {
+                    assert_eq!(event.kind, "resumed");
+                    "notice"
+                }
+                _ => unreachable!(),
+            };
+            calls.push(phase.into());
+            anyhow::ensure!(
+                phase != "live" && !(phase == "notice" && calls.len() == 3),
+                "delivery unavailable"
+            );
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn closed_pane_resumes_once_across_notification_retry_and_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let wake = Wake::Live {
+            primary: Box::new(Wake::Wezterm {
+                pane: "2".into(),
+                socket: None,
+            }),
+            fallback_wake: Box::new(Wake::Agent {
+                program: "pi".into(),
+                session: "example.jsonl".into(),
+                cwd: root.path().into(),
+            }),
+        };
+        let job = Job {
+            context: None,
+            probe: ProbeSpec::Fs {
+                path: root.path().into(),
+                content: false,
+            },
+            condition: "exists()".into(),
+            interval: 100,
+            jitter_pct: 0,
+            timeout: 60_000,
+            sample_timeout: 1000,
+            confirm: 1,
+            repeat: false,
+            cooldown: 0,
+            wake: vec![wake.clone()],
+            power: Power::None,
+        };
+        let mut store = Store::open(root.path()).unwrap();
+        let id = store.add(&job).unwrap();
+        store.finish_with(&id, "matched", json!({})).unwrap();
+        drop(store);
+        let runtime = Receiver::default();
+        for stage in ["primary", "fallback", "notify", "notify"] {
+            let store = Store::open(root.path()).unwrap();
+            let mut delivery = store.deliveries(now() + 60_000, 1).unwrap().pop().unwrap();
+            assert_eq!(delivery.stage, stage);
+            dispatch(&Arc::new(Mutex::new(store)), &runtime, &wake, &mut delivery)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            *runtime.0.lock().unwrap(),
+            ["live", "agent", "notice", "notice"]
+        );
+        assert!(Store::open(root.path())
+            .unwrap()
+            .deliveries(now() + 60_000, 1)
+            .unwrap()
+            .is_empty());
     }
 }

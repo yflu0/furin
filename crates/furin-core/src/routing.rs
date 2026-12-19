@@ -12,49 +12,80 @@ pub fn resolve(target: Wake) -> Result<Wake> {
     })
 }
 fn resolve_with(target: Wake, env: impl Fn(&str) -> Option<String>) -> Result<Wake> {
-    let target = match target {
-        Wake::Auto => {
-            if let Some(session) = env("ORCA_AGENT_SESSION_ID") {
-                Wake::Orca {
-                    session,
-                    command: None,
-                    environment: None,
-                }
-            } else if let Some(session) = env("PASEO_AGENT_ID") {
-                Wake::Paseo { session }
-            } else if let Some(pane) = env("TMUX_PANE") {
-                Wake::Tmux { pane }
-            } else {
-                let wrapped = [
-                    "ORCA_CLI_COMMAND",
-                    "ORCA_ENVIRONMENT",
-                    "ORCA_TERMINAL_HANDLE",
-                    "PASEO_SESSION_ID",
-                    "PASEO_HOME",
-                    "HERDR_SESSION_ID",
-                    "HERDR_PANE_ID",
-                    "HERDR_SOCKET",
-                    "T3CODE_SESSION_ID",
-                    "T3CODE_THREAD_ID",
-                    "T3_CODE_SESSION_ID",
-                ]
-                .iter()
-                .any(|key| env(key).is_some())
-                    || env("TERM_PROGRAM").is_some_and(|v| {
-                        [
-                            "orca", "paseo", "herdr", "t3 code", "t3code", "vscode", "cursor",
-                        ]
-                        .contains(&v.to_lowercase().as_str())
-                    });
-                if wrapped {
-                    bail!("no safe automatic wake destination inside this host; specify a target, use notify, or use furin wait");
-                }
-                standalone(&std::env::current_dir()?, &env)?
-            }
+    if matches!(target, Wake::Auto) {
+        let primary = if let Some(session) = env("ORCA_AGENT_SESSION_ID") {
+            Some(Wake::Orca {
+                session,
+                command: None,
+                environment: None,
+            })
+        } else if let Some(session) = env("PASEO_AGENT_ID") {
+            Some(Wake::Paseo { session })
+        } else if let Some(pane) = env("TMUX_PANE") {
+            Some(Wake::Tmux { pane, socket: None })
+        } else if let Some(pane) = env("WEZTERM_PANE") {
+            Some(Wake::Wezterm { pane, socket: None })
+        } else if let (Some(window), Some(listen_on)) =
+            (env("KITTY_WINDOW_ID"), env("KITTY_LISTEN_ON"))
+        {
+            Some(Wake::Kitty {
+                window,
+                listen_on: Some(listen_on),
+            })
+        } else {
+            env("ITERM_SESSION_ID").map(|session| Wake::Iterm2 { session })
+        };
+        let cwd = std::env::current_dir()?;
+        if let Some(primary) = primary {
+            // A transcript recently touched by another agent in this directory is
+            // not an identity for the agent under a live pane.
+            let fallback_wake = standalone(&cwd, &env, false).unwrap_or(Wake::Notify);
+            return Ok(Wake::Live {
+                primary: Box::new(bind(primary, &env)),
+                fallback_wake: Box::new(fallback_wake),
+            });
         }
-        other => other,
-    };
-    Ok(match target {
+        let wrapped = [
+            "ORCA_CLI_COMMAND",
+            "ORCA_ENVIRONMENT",
+            "ORCA_TERMINAL_HANDLE",
+            "PASEO_SESSION_ID",
+            "PASEO_HOME",
+            "HERDR_SESSION_ID",
+            "HERDR_PANE_ID",
+            "HERDR_SOCKET",
+            "T3CODE_SESSION_ID",
+            "T3CODE_THREAD_ID",
+            "T3_CODE_SESSION_ID",
+            "CURSOR_TRACE_ID",
+            "ANTIGRAVITY_AGENT",
+        ]
+        .iter()
+        .any(|key| env(key).is_some())
+            || env("TERM_PROGRAM").is_some_and(|v| {
+                [
+                    "orca",
+                    "paseo",
+                    "herdr",
+                    "t3 code",
+                    "t3code",
+                    "vscode",
+                    "cursor",
+                    "antigravity",
+                ]
+                .contains(&v.to_lowercase().as_str())
+            });
+        return Ok(if wrapped {
+            Wake::Notify
+        } else {
+            standalone(&cwd, &env, true).unwrap_or(Wake::Notify)
+        });
+    }
+    Ok(bind(target, &env))
+}
+
+fn bind(target: Wake, env: &impl Fn(&str) -> Option<String>) -> Wake {
+    match target {
         Wake::Orca {
             session,
             command,
@@ -66,11 +97,31 @@ fn resolve_with(target: Wake, env: impl Fn(&str) -> Option<String>) -> Result<Wa
                 .or_else(|| env("ORCA_ENVIRONMENT"))
                 .filter(|v| v != "local"),
         },
+        Wake::Tmux { pane, socket } => Wake::Tmux {
+            pane,
+            socket: socket
+                .or_else(|| env("TMUX").and_then(|s| s.rsplitn(3, ',').nth(2).map(str::to_owned))),
+        },
+        Wake::Wezterm { pane, socket } => Wake::Wezterm {
+            pane,
+            socket: socket.or_else(|| env("WEZTERM_UNIX_SOCKET")),
+        },
+        Wake::Kitty { window, listen_on } => Wake::Kitty {
+            window,
+            listen_on: listen_on.or_else(|| env("KITTY_LISTEN_ON")),
+        },
+        Wake::Iterm2 { session } => Wake::Iterm2 {
+            session: session.rsplit(':').next().unwrap_or(&session).into(),
+        },
         other => other,
-    })
+    }
 }
 
-fn standalone(cwd: &Path, env: &impl Fn(&str) -> Option<String>) -> Result<Wake> {
+fn standalone(
+    cwd: &Path,
+    env: &impl Fn(&str) -> Option<String>,
+    discover_pi: bool,
+) -> Result<Wake> {
     for (program, key) in [
         ("codex", "CODEX_THREAD_ID"),
         ("claude", "CLAUDE_CODE_SESSION_ID"),
@@ -110,7 +161,17 @@ fn standalone(cwd: &Path, env: &impl Fn(&str) -> Option<String>) -> Result<Wake>
     let agent_dir = env("PI_CODING_AGENT_DIR")
         .map(PathBuf::from)
         .or_else(|| env("HOME").map(|home| PathBuf::from(home).join(".pi/agent")));
-    if let Some(file) = agent_dir.and_then(|dir| pi_session(&dir, cwd, env("PWD"))) {
+    if let Some(session) = env("OPENCODE_SESSION_ID") {
+        return Ok(Wake::Agent {
+            program: "opencode".into(),
+            session,
+            cwd: cwd.into(),
+        });
+    }
+    if let Some(file) = agent_dir
+        .filter(|_| discover_pi || env("PI_CODING_AGENT_DIR").is_some())
+        .and_then(|dir| pi_session(&dir, cwd, env("PWD")))
+    {
         return Ok(Wake::Agent {
             program: "pi".into(),
             session: file.to_string_lossy().into_owned(),
@@ -242,6 +303,45 @@ fn pi_session(agent_dir: &Path, cwd: &Path, pwd: Option<String>) -> Option<PathB
 mod tests {
     use super::*;
 
+    fn primary(wake: Wake) -> Wake {
+        match wake {
+            Wake::Live { primary, .. } => *primary,
+            w => w,
+        }
+    }
+    #[test]
+    fn live_terminals_keep_their_endpoints_and_capture_an_independent_fallback() {
+        let entries = [
+            ("WEZTERM_PANE", "2"),
+            ("KITTY_WINDOW_ID", "4"),
+            ("KITTY_LISTEN_ON", "unix:/tmp/test-control"),
+            ("ITERM_SESSION_ID", "w0t0p0:abc-42"),
+            ("CODEX_THREAD_ID", "thread"),
+        ];
+        for (index, kind) in [(0, "wezterm"), (1, "kitty"), (3, "iterm2")] {
+            let resolved = resolve_with(Wake::Auto, |key| {
+                entries[index..]
+                    .iter()
+                    .find(|e| e.0 == key)
+                    .map(|e| e.1.into())
+            })
+            .unwrap();
+            let plan = serde_json::to_value(resolved).unwrap();
+            assert_eq!(plan["primary"]["kind"], kind);
+            assert_eq!(plan["fallback_wake"]["session"], "thread");
+            if kind == "kitty" {
+                assert_eq!(plan["primary"]["listen_on"], "unix:/tmp/test-control");
+            }
+            if kind == "iterm2" {
+                assert_eq!(plan["primary"]["session"], "abc-42");
+            }
+        }
+        let no_socket = resolve_with(Wake::Auto, |key| {
+            (key == "KITTY_WINDOW_ID").then(|| "4".into())
+        })
+        .unwrap();
+        assert!(matches!(no_socket, Wake::Notify));
+    }
     #[test]
     fn pi_chooses_recent_project_transcript_across_temp_aliases() {
         let scratch = tempfile::tempdir_in("/tmp").unwrap();
@@ -299,22 +399,25 @@ mod tests {
         };
         assert!(matches!(resolve("").unwrap(), Wake::Agent {program,..} if program == "pi"));
         assert!(matches!(
-            resolve("ORCA_AGENT_SESSION_ID").unwrap(),
+            primary(resolve("ORCA_AGENT_SESSION_ID").unwrap()),
             Wake::Orca { .. }
         ));
         assert!(matches!(
-            resolve("PASEO_AGENT_ID").unwrap(),
+            primary(resolve("PASEO_AGENT_ID").unwrap()),
             Wake::Paseo { .. }
         ));
-        assert!(matches!(resolve("TMUX_PANE").unwrap(), Wake::Tmux { .. }));
+        assert!(matches!(
+            primary(resolve("TMUX_PANE").unwrap()),
+            Wake::Tmux { .. }
+        ));
         assert!(
             matches!(resolve("CODEX_THREAD_ID").unwrap(), Wake::Agent {program,..} if program == "codex")
         );
         assert!(
             matches!(resolve("CLAUDE_SESSION_ID").unwrap(), Wake::Agent {program,..} if program == "claude")
         );
-        assert!(resolve("HERDR_SESSION_ID").is_err());
-        assert!(resolve("CLAUDECODE").is_err());
+        assert!(matches!(resolve("HERDR_SESSION_ID").unwrap(), Wake::Notify));
+        assert!(matches!(resolve("CLAUDECODE").unwrap(), Wake::Notify));
     }
 
     #[test]
@@ -326,9 +429,11 @@ mod tests {
             serde_json::json!({"type":"session","cwd":scratch.path()}).to_string(),
         )
         .unwrap();
-        let result = standalone(scratch.path(), &|k| {
-            (k == "PI_SESSION_FILE").then(|| path.display().to_string())
-        })
+        let result = standalone(
+            scratch.path(),
+            &|k| (k == "PI_SESSION_FILE").then(|| path.display().to_string()),
+            true,
+        )
         .unwrap();
         assert!(
             matches!(result, Wake::Agent {program,session,..} if program=="pi" && Path::new(&session)==path)
@@ -364,17 +469,26 @@ mod tests {
                 entries.iter().find(|e| e.0 == key).map(|e| e.1.into())
             })
         };
-        assert!(matches!(resolve(&entries).unwrap(), Wake::Orca { .. }));
         assert!(matches!(
-            resolve(&entries[1..]).unwrap(),
+            primary(resolve(&entries).unwrap()),
+            Wake::Orca { .. }
+        ));
+        assert!(matches!(
+            primary(resolve(&entries[1..]).unwrap()),
             Wake::Paseo { .. }
         ));
-        assert!(matches!(resolve(&entries[2..]).unwrap(), Wake::Tmux { .. }));
+        assert!(matches!(
+            primary(resolve(&entries[2..]).unwrap()),
+            Wake::Tmux { .. }
+        ));
         assert!(matches!(
             resolve(&entries[3..]).unwrap(),
             Wake::Agent { .. }
         ));
-        assert!(resolve(&[]).is_err());
-        assert!(resolve(&[("CODEX_THREAD_ID", "c"), ("TERM_PROGRAM", "Herdr")]).is_err());
+        assert!(matches!(resolve(&[]).unwrap(), Wake::Notify));
+        assert!(matches!(
+            resolve(&[("CODEX_THREAD_ID", "c"), ("TERM_PROGRAM", "Herdr")]).unwrap(),
+            Wake::Notify
+        ));
     }
 }

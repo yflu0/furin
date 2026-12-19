@@ -26,9 +26,14 @@ fn observations_cannot_terminate_the_data_frame() {
 }
 #[test]
 fn wake_targets_validate_before_storage() {
-    assert!(validate(&Wake::Tmux { pane: "%1".into() }).is_ok());
     assert!(validate(&Wake::Tmux {
-        pane: "session:*".into()
+        pane: "%1".into(),
+        socket: None
+    })
+    .is_ok());
+    assert!(validate(&Wake::Tmux {
+        pane: "session:*".into(),
+        socket: None
     })
     .is_err());
     assert!(validate(&Wake::Agent {

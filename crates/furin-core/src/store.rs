@@ -58,6 +58,7 @@ pub struct Delivery {
     pub event: Event,
     pub target: usize,
     pub attempts: i64,
+    pub stage: String,
 }
 impl Store {
     pub fn open(root: &Path) -> Result<Self> {
@@ -74,6 +75,16 @@ impl Store {
  CREATE TABLE IF NOT EXISTS deliveries(event TEXT NOT NULL REFERENCES events ON DELETE CASCADE,target INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,next INTEGER NOT NULL,done INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(event,target));
  CREATE TABLE IF NOT EXISTS wake_values(event TEXT PRIMARY KEY REFERENCES events ON DELETE CASCADE,cipher BLOB NOT NULL);
  CREATE INDEX IF NOT EXISTS pending_delivery ON deliveries(done,next);")?;
+        if !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('deliveries') WHERE name='stage')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )? {
+            db.execute(
+                "ALTER TABLE deliveries ADD COLUMN stage TEXT NOT NULL DEFAULT 'primary'",
+                [],
+            )?;
+        }
         let vault = crate::vault::Vault::open(root)?;
         let store = Self { db, dir, vault };
         // Clean interrupted creates and purges after obtaining the daemon's exclusive lock.
@@ -385,24 +396,25 @@ impl Store {
             let rows = q.query_map([id], |r| r.get::<_, String>(0))?;
             rows.map(|s| Ok(serde_json::from_str(&s?)?)).collect()
         };
-        let mut q=self.db.prepare("SELECT d.event,d.target,d.done,d.attempts FROM deliveries d JOIN events e ON e.id=d.event WHERE e.job=? ORDER BY e.rowid,d.target")?;
-        let deliveries=q.query_map([id],|r|Ok(json!({"event_id":r.get::<_,String>(0)?,"target":r.get::<_,usize>(1)?,"delivered":r.get::<_,bool>(2)?,"attempts":r.get::<_,i64>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut q=self.db.prepare("SELECT d.event,d.target,d.done,d.attempts,d.stage FROM deliveries d JOIN events e ON e.id=d.event WHERE e.job=? ORDER BY e.rowid,d.target")?;
+        let deliveries=q.query_map([id],|r|Ok(json!({"event_id":r.get::<_,String>(0)?,"target":r.get::<_,usize>(1)?,"delivered":r.get::<_,bool>(2)?,"attempts":r.get::<_,i64>(3)?,"stage":r.get::<_,String>(4)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(
             json!({"observations":read("SELECT sample FROM observations WHERE job=? ORDER BY seq")?,"events":read("SELECT payload FROM events WHERE job=? ORDER BY rowid")?,"deliveries":deliveries}),
         )
     }
     pub fn deliveries(&self, t: i64, limit: usize) -> Result<Vec<Delivery>> {
-        let mut q=self.db.prepare("SELECT e.payload,d.target,d.attempts,v.cipher FROM deliveries d JOIN events e ON e.id=d.event LEFT JOIN wake_values v ON v.event=e.id WHERE done=0 AND next<=? ORDER BY next,d.rowid LIMIT ?")?;
+        let mut q=self.db.prepare("SELECT e.payload,d.target,d.attempts,v.cipher,d.stage FROM deliveries d JOIN events e ON e.id=d.event LEFT JOIN wake_values v ON v.event=e.id WHERE done=0 AND next<=? ORDER BY next,d.rowid LIMIT ?")?;
         let rows = q.query_map(params![t, limit as i64], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get(1)?,
                 r.get(2)?,
                 r.get::<_, Option<Vec<u8>>>(3)?,
+                r.get::<_, String>(4)?,
             ))
         })?;
         rows.map(|r| {
-            let (e, target, attempts, cipher) = r?;
+            let (e, target, attempts, cipher, stage) = r?;
             let mut event: Event = serde_json::from_str(&e)?;
             if let Some(mut bytes) = cipher {
                 event.result["value"]["json"] = self.vault.read(&event.event_id, &mut bytes)?;
@@ -411,9 +423,14 @@ impl Store {
                 event,
                 target,
                 attempts,
+                stage,
             })
         })
         .collect()
+    }
+    pub fn advance_delivery(&mut self, d: &Delivery, stage: &str) -> Result<()> {
+        self.db.execute("UPDATE deliveries SET stage=?,next=?,attempts=attempts+1 WHERE event=? AND target=? AND stage=? AND done=0",params![stage,now(),d.event.event_id,d.target,d.stage])?;
+        Ok(())
     }
     pub fn acknowledge(&mut self, d: &Delivery, success: bool) -> Result<()> {
         let backoff = 250i64 * (1 << d.attempts.clamp(0, 10));
