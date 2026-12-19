@@ -125,67 +125,113 @@ struct SettingsWindow: View {
   }
   private func overview(columns: Int) -> some View {
     let daemon = model.snapshot?.daemon
-    let sense = model.snapshot?.sense
     return VStack(alignment: .leading, spacing: 22) {
-      LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: columns), spacing: 14) {
-        metric("Daemon", value: t(daemon == nil ? "Offline" : "Running"), icon: "waveform.path.ecg",
-               tint: daemon == nil ? .orange : .green) {
-          if let pid = daemon?.pid { Text("PID " + String(pid) + "\nv" + (daemon?.version ?? version)) }
-        }
-        metric("FurinSense", value: t(sense == nil ? "Offline" : (sense?.ocrReady == true ? "OCR ready" : "OCR on demand")),
-               icon: "viewfinder", tint: sense == nil ? .orange : .blue) {
-          HStack(spacing: 5) {
-            Image(systemName: "display").foregroundStyle(model.screenGranted ? Color.green : .orange)
-            Image(systemName: "accessibility").foregroundStyle(model.axGranted ? Color.green : .orange)
-          }.help(t("Screen Recording") + " · " + t(model.screenGranted ? "Granted" : "Not granted") + "\n" + t("Accessibility") + " · " + t(model.axGranted ? "Granted" : "Not granted"))
-        }
-        metric("Active watches", value: daemon.map { String($0.jobs.count) } ?? "—", icon: "waveform", tint: .indigo) {
-          Text(t("Recorded matches") + " " + (daemon?.matches.map(String.init) ?? "—"))
-        }
-        Button { model.page = .setup } label: {
-          metric("Connected agents", value: model.skills.isEmpty ? "— / 8" : "\(model.connectedCount) / 8", icon: "point.3.connected.trianglepath.dotted", tint: .teal) {
-            Text(t("Manage") + " ›")
-          }
-        }.buttonStyle(.plain)
-      }
-      VStack(alignment: .leading, spacing: 10) {
-        Text(t("Active watches")).font(.headline)
-        if let jobs = daemon?.jobs, !jobs.isEmpty {
-          ForEach(jobs) { job in
-            Hairline()
-            HStack {
-              VStack(alignment: .leading) {
-                Text(job.probe + " · " + (job.target ?? job.id)).bold().textSelection(.enabled)
-                Text(job.condition).font(.body.monospaced()).textSelection(.enabled)
-                Text(t(job.state) + " · " + t("Deadline") + " " + job.due.formatted() + " · " + job.id).font(.caption)
-              }
-              Spacer()
-              Button(t("Cancel")) { model.perform(["cancel", job.id], success: "Watch cancelled.") }
-            }
-          }
-        } else {
-          Label(t(daemon == nil ? "Start the daemon to see active watches." : "Watch a file or API to see its progress here."), systemImage: "waveform")
-          Button(t("Copy example command")) { model.copy(example) }
-        }
-      }.panel()
-      VStack(alignment: .leading, spacing: 8) {
-        Text(t("Recent activity")).font(.headline)
-        if let rows = daemon?.activity, !rows.isEmpty {
-          ForEach(rows.prefix(10)) { row in
-            Hairline()
-            HStack(alignment: .top) {
-              Text(row.date, style: .time).monospacedDigit().foregroundStyle(.secondary)
-              Circle().fill(row.kind == "matched" ? Color.green : Color.secondary.opacity(0.5)).frame(width: 6, height: 6).padding(.top, 5)
-              VStack(alignment: .leading) {
-                Text(t(row.kind) + " · " + (row.target ?? row.job)).textSelection(.enabled)
-                Text((row.summary ?? "") + " · " + row.job).font(.caption).foregroundStyle(.secondary)
-              }
-            }
-            .padding(.vertical, 10)
-          }
-        } else { Text(t("No observations or events yet.")).foregroundStyle(.secondary) }
-      }.panel()
+      overviewMetrics(columns: columns, daemon: daemon)
+      activeWatches(daemon)
+      recentActivity(daemon?.activity ?? [])
     }
+  }
+
+  private func overviewMetrics(columns: Int, daemon: Snapshot.Daemon?) -> some View {
+    let items = Array(repeating: GridItem(.flexible(), spacing: 14), count: columns)
+    return LazyVGrid(columns: items, spacing: 14) {
+      daemonMetric(daemon)
+      senseMetric(model.snapshot?.sense)
+      watchesMetric(daemon)
+      connectedAgentsMetric
+    }
+  }
+
+  private func daemonMetric(_ daemon: Snapshot.Daemon?) -> some View {
+    metric("Daemon", value: t(daemon == nil ? "Offline" : "Running"), icon: "waveform.path.ecg",
+           tint: daemon == nil ? .orange : .green) {
+      if let pid = daemon?.pid {
+        let detail = "PID " + String(pid) + "\nv" + (daemon?.version ?? version)
+        Text(detail)
+      }
+    }
+  }
+
+  private func senseMetric(_ sense: Snapshot.Permissions?) -> some View {
+    let status = sense == nil ? "Offline" : (sense?.ocrReady == true ? "OCR ready" : "OCR on demand")
+    let screen = t("Screen Recording") + " · " + t(model.screenGranted ? "Granted" : "Not granted")
+    let accessibility = t("Accessibility") + " · " + t(model.axGranted ? "Granted" : "Not granted")
+    return metric("FurinSense", value: t(status), icon: "viewfinder", tint: sense == nil ? .orange : .blue) {
+      HStack(spacing: 5) {
+        Image(systemName: "display").foregroundStyle(model.screenGranted ? Color.green : .orange)
+        Image(systemName: "accessibility").foregroundStyle(model.axGranted ? Color.green : .orange)
+      }.help(screen + "\n" + accessibility)
+    }
+  }
+
+  private func watchesMetric(_ daemon: Snapshot.Daemon?) -> some View {
+    let count = daemon.map { String($0.jobs.count) } ?? "—"
+    let matches = daemon?.matches.map { String($0) } ?? "—"
+    return metric("Active watches", value: count, icon: "waveform", tint: .indigo) {
+      Text(t("Recorded matches") + " " + matches)
+    }
+  }
+
+  private var connectedAgentsMetric: some View {
+    Button { model.page = .setup } label: {
+      metric("Connected agents", value: model.skills.isEmpty ? "— / 8" : "\(model.connectedCount) / 8",
+             icon: "point.3.connected.trianglepath.dotted", tint: .teal) {
+        Text(t("Manage") + " ›")
+      }
+    }.buttonStyle(.plain)
+  }
+
+  private func activeWatches(_ daemon: Snapshot.Daemon?) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(t("Active watches")).font(.headline)
+      if let jobs = daemon?.jobs, !jobs.isEmpty {
+        ForEach(jobs) { job in
+          Hairline()
+          watchRow(job)
+        }
+      } else {
+        Label(t(daemon == nil ? "Start the daemon to see active watches." : "Watch a file or API to see its progress here."), systemImage: "waveform")
+        Button(t("Copy example command")) { model.copy(example) }
+      }
+    }.panel()
+  }
+
+  private func watchRow(_ job: WatchRow) -> some View {
+    let deadline = t("Deadline") + " " + job.due.formatted()
+    let caption = t(job.state) + " · " + deadline + " · " + job.id
+    return HStack {
+      VStack(alignment: .leading) {
+        Text(job.probe + " · " + (job.target ?? job.id)).bold().textSelection(.enabled)
+        Text(job.condition).font(.body.monospaced()).textSelection(.enabled)
+        Text(caption).font(.caption)
+      }
+      Spacer()
+      Button(t("Cancel")) { model.perform(["cancel", job.id], success: "Watch cancelled.") }
+    }
+  }
+
+  private func recentActivity(_ rows: [Activity]) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(t("Recent activity")).font(.headline)
+      if !rows.isEmpty {
+        ForEach(rows.prefix(10)) { row in
+          Hairline()
+          activityRow(row)
+        }
+      } else { Text(t("No observations or events yet.")).foregroundStyle(.secondary) }
+    }.panel()
+  }
+
+  private func activityRow(_ row: Activity) -> some View {
+    HStack(alignment: .top) {
+      Text(row.date, style: .time).monospacedDigit().foregroundStyle(.secondary)
+      Circle().fill(row.kind == "matched" ? Color.green : Color.secondary.opacity(0.5)).frame(width: 6, height: 6).padding(.top, 5)
+      VStack(alignment: .leading) {
+        Text(t(row.kind) + " · " + (row.target ?? row.job)).textSelection(.enabled)
+        Text((row.summary ?? "") + " · " + row.job).font(.caption).foregroundStyle(.secondary)
+      }
+    }
+    .padding(.vertical, 10)
   }
   private var languagePicker: some View {
     Picker(t("Language"), selection: $model.language) {
