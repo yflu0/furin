@@ -17,67 +17,84 @@ private struct Indicator: View {
     Label(label, systemImage: health.symbol).font(.callout.weight(.medium)).foregroundStyle(health.color)
   }
 }
-private extension View {
-  @ViewBuilder func panel() -> some View {
-    let content = padding(14).frame(maxWidth: .infinity, alignment: .leading)
-    let shape = RoundedRectangle(cornerRadius: 14)
-    #if compiler(>=6.2)
-    if #available(macOS 26, *) {
-      // Keep text and controls in the foreground layer during glass compositing.
-      content.background { Color.clear.glassEffect(.regular, in: shape) }
-    } else {
-      content.background(.regularMaterial, in: shape).overlay(shape.stroke(.quaternary))
-    }
-    #else
-    content.background(.regularMaterial, in: shape).overlay(shape.stroke(.quaternary))
-    #endif
-  }
-  @ViewBuilder func actionStyle(_ prominent: Bool) -> some View {
-    if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
-  }
-}
-
 struct SettingsWindow: View {
   @ObservedObject var model: SettingsModel
   @Environment(\.openURL) private var openURL
   private func t(_ key: String) -> String { model.t(key) }
   private let example = "furin watch fs /tmp/furin-ready --until 'exists()' --wake notify"
+  @Environment(\.displayScale) private var scale
+  private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—" }
   var body: some View {
     Group {
       if let step = model.guideStep {
         guide(step)
       } else {
-        NavigationSplitView {
-          List(SectionPage.allCases, selection: $model.page) { page in
-            Label(t(page.rawValue), systemImage: page.icon).tag(page)
-          }.navigationSplitViewColumnWidth(min: 125, ideal: 145, max: 190)
-        } detail: {
-          ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-              Text(t(model.page.rawValue)).font(.title.bold())
-              switch model.page {
-              case .status: overview
-              case .setup: setup
-              case .settings: settings
-              case .about: about
-              }
-              feedback
-            }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
-          }
-          .toolbar {
-            ToolbarItemGroup {
-              Button { Task { await refresh() } } label: { Label(t("Refresh"), systemImage: "arrow.clockwise") }
-                .disabled(model.refreshing)
-              Button { model.guideStep = 0 } label: { Label(t("Run Setup Guide"), systemImage: "book") }
+        HStack(spacing: 0) {
+          sidebar.frame(width: 205).background(Color.furinSidebar)
+          Color.furinEdge.frame(width: 1 / scale)
+          GeometryReader { geometry in
+            VStack(alignment: .leading, spacing: 0) {
+              HStack {
+                Text(t(model.page.rawValue)).font(.system(size: 24, weight: .semibold))
+                Spacer()
+                Button { Task { await refresh() } } label: { Label(t("Refresh"), systemImage: "arrow.clockwise") }
+                  .disabled(model.refreshing)
+                Button { model.guideStep = 0 } label: { Label(t("Setup guide"), systemImage: "book") }
+              }.padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 22)
+              ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                  switch model.page {
+                  case .status: overview(columns: geometry.size.width >= 690 ? 4 : 2)
+                  case .setup: setup
+                  case .settings: settings
+                  case .about: about
+                  }
+                  feedback
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                  .padding(.horizontal, 28).padding(.bottom, 28)
+              }.id(model.page)
             }
           }
         }
       }
     }
+    .background(Color.furinCanvas).ignoresSafeArea(.container, edges: .top)
+    .buttonStyle(QuietButton())
     .environment(\.locale, Locale(identifier: model.language.identifier()))
-    .frame(minWidth: 680, minHeight: 500)
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .task(id: model.page) { await refresh() }
     .task(id: model.guideStep) { if model.guideStep != nil { await refresh() } }
+  }
+  private var sidebar: some View {
+    VStack(alignment: .leading, spacing: 22) {
+      navGroup("Monitor", [.status])
+      navGroup("Configuration", [.setup, .settings, .about])
+      Spacer()
+      Button { model.page = .settings } label: {
+        HStack(spacing: 8) {
+          Circle().fill(model.snapshot?.daemon == nil ? Color.orange : .green).frame(width: 6, height: 6)
+          Text("v" + version).font(.caption.monospacedDigit())
+        }.foregroundStyle(.secondary).padding(8)
+      }.buttonStyle(.plain).help(model.menuStatus)
+    }.padding(.horizontal, 12).padding(.top, 54).padding(.bottom, 14)
+  }
+  private func navGroup(_ name: String, _ pages: [SectionPage]) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      Text(t(name)).font(.system(size: 11)).foregroundStyle(.secondary).padding(.leading, 12).padding(.bottom, 4)
+      ForEach(pages) { page in
+        let selected = page == model.page
+        Button { model.page = page } label: {
+          HStack(spacing: 10) {
+            Image(systemName: page.icon).frame(width: 19)
+            Text(t(page.rawValue))
+          }.font(.system(size: 14, weight: selected ? .semibold : .regular))
+            .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            .background(selected ? Color.accentColor.opacity(0.16) : .clear, in: RoundedRectangle(cornerRadius: 10))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+      }
+    }
   }
   private func refresh() async {
     await model.refresh()
@@ -94,33 +111,40 @@ struct SettingsWindow: View {
     }
   }
   private func state(_ label: String, _ health: Health) -> some View { Indicator(label: t(label), health: health) }
-  private func card<Content: View>(_ name: String, @ViewBuilder _ content: () -> Content) -> some View {
-    VStack(alignment: .leading, spacing: 5) {
-      Text(t(name)).font(.headline)
-      content()
-    }.frame(minHeight: 70, alignment: .topLeading).panel()
+  private func metric<Detail: View>(_ name: String, value: String, icon: String, tint: Color, @ViewBuilder detail: () -> Detail) -> some View {
+    VStack(alignment: .leading, spacing: 7) {
+      HStack(spacing: 4) {
+        Image(systemName: icon).foregroundStyle(tint).frame(width: 32, height: 32)
+          .background(tint.opacity(0.11), in: RoundedRectangle(cornerRadius: 9))
+        Spacer(minLength: 0)
+        detail().font(.system(size: 10)).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+      }.frame(height: 32)
+      Text(t(name)).font(.caption).foregroundStyle(.secondary).padding(.top, 3)
+      Text(value).font(.system(size: 19, weight: .semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.78)
+    }.panel()
   }
-  private var overview: some View {
+  private func overview(columns: Int) -> some View {
     let daemon = model.snapshot?.daemon
     let sense = model.snapshot?.sense
-    return VStack(alignment: .leading, spacing: 14) {
-      LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-        card("Daemon") {
-          state(daemon == nil ? "Offline" : "Running", daemon == nil ? .attention : .good)
-          if let pid = daemon?.pid { Text("PID \(pid) · v\(daemon?.version ?? "—")").font(.caption.monospacedDigit()) }
+    return VStack(alignment: .leading, spacing: 22) {
+      LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: columns), spacing: 14) {
+        metric("Daemon", value: t(daemon == nil ? "Offline" : "Running"), icon: "waveform.path.ecg",
+               tint: daemon == nil ? .orange : .green) {
+          if let pid = daemon?.pid { Text("PID " + String(pid) + "\nv" + (daemon?.version ?? version)) }
         }
-        card("FurinSense") {
-          state(sense == nil ? "Offline" : (sense?.ocrReady == true ? "OCR ready" : "OCR on demand"), sense == nil ? .attention : .good)
-          Text(t("Screen Recording") + " " + t(model.screenGranted ? "Granted" : "Not granted") + " · " + t("Accessibility") + " " + t(model.axGranted ? "Granted" : "Not granted")).font(.caption)
+        metric("FurinSense", value: t(sense == nil ? "Offline" : (sense?.ocrReady == true ? "OCR ready" : "OCR on demand")),
+               icon: "viewfinder", tint: sense == nil ? .orange : .blue) {
+          HStack(spacing: 5) {
+            Image(systemName: "display").foregroundStyle(model.screenGranted ? Color.green : .orange)
+            Image(systemName: "accessibility").foregroundStyle(model.axGranted ? Color.green : .orange)
+          }.help(t("Screen Recording") + " · " + t(model.screenGranted ? "Granted" : "Not granted") + "\n" + t("Accessibility") + " · " + t(model.axGranted ? "Granted" : "Not granted"))
         }
-        card("Active watches") {
-          Text(daemon.map { String($0.jobs.count) } ?? "—").font(.title.monospacedDigit())
-          Text(t("Recorded matches") + " · " + (daemon?.matches.map(String.init) ?? "—")).font(.caption)
+        metric("Active watches", value: daemon.map { String($0.jobs.count) } ?? "—", icon: "waveform", tint: .indigo) {
+          Text(t("Recorded matches") + " " + (daemon?.matches.map(String.init) ?? "—"))
         }
         Button { model.page = .setup } label: {
-          card("Connected agents") {
-            Text(model.skills.isEmpty ? "— / 8" : "\(model.connectedCount) / 8").font(.title.monospacedDigit())
-            Label(t("Manage integrations"), systemImage: "chevron.right").font(.caption)
+          metric("Connected agents", value: model.skills.isEmpty ? "— / 8" : "\(model.connectedCount) / 8", icon: "point.3.connected.trianglepath.dotted", tint: .teal) {
+            Text(t("Manage") + " ›")
           }
         }.buttonStyle(.plain)
       }
@@ -128,6 +152,7 @@ struct SettingsWindow: View {
         Text(t("Active watches")).font(.headline)
         if let jobs = daemon?.jobs, !jobs.isEmpty {
           ForEach(jobs) { job in
+            Hairline()
             HStack {
               VStack(alignment: .leading) {
                 Text(job.probe + " · " + (job.target ?? job.id)).bold().textSelection(.enabled)
@@ -146,14 +171,17 @@ struct SettingsWindow: View {
       VStack(alignment: .leading, spacing: 8) {
         Text(t("Recent activity")).font(.headline)
         if let rows = daemon?.activity, !rows.isEmpty {
-          ForEach(rows) { row in
+          ForEach(rows.prefix(10)) { row in
+            Hairline()
             HStack(alignment: .top) {
               Text(row.date, style: .time).monospacedDigit().foregroundStyle(.secondary)
+              Circle().fill(row.kind == "matched" ? Color.green : Color.secondary.opacity(0.5)).frame(width: 6, height: 6).padding(.top, 5)
               VStack(alignment: .leading) {
                 Text(t(row.kind) + " · " + (row.target ?? row.job)).textSelection(.enabled)
                 Text((row.summary ?? "") + " · " + row.job).font(.caption).foregroundStyle(.secondary)
               }
             }
+            .padding(.vertical, 10)
           }
         } else { Text(t("No observations or events yet.")).foregroundStyle(.secondary) }
       }.panel()
@@ -164,7 +192,23 @@ struct SettingsWindow: View {
       Text(t("Follow system")).tag(InterfaceLanguage.system)
       Text("简体中文").tag(InterfaceLanguage.simplifiedChinese)
       Text("English").tag(InterfaceLanguage.english)
-    }.pickerStyle(.segmented)
+    }.pickerStyle(.menu).labelsHidden().frame(width: 150)
+  }
+  private func group<Content: View>(_ name: String, @ViewBuilder content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text(t(name)).font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).padding(.leading, 3)
+      VStack(alignment: .leading, spacing: 0) { content() }.panel(vertical: 5)
+    }
+  }
+  private func row<Control: View>(_ title: String, subtitle: String? = nil, @ViewBuilder control: () -> Control) -> some View {
+    HStack(spacing: 14) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(t(title))
+        if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
+      }
+      Spacer(minLength: 6)
+      control()
+    }.frame(minHeight: 46)
   }
   private func permission(_ name: String, _ granted: Bool, _ pane: String) -> some View {
     HStack {
@@ -176,39 +220,34 @@ struct SettingsWindow: View {
       Button(t("Open System Settings")) {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) { openURL(url) }
       }.actionStyle(!granted)
-    }
+    }.frame(minHeight: 48)
   }
   private var permissions: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: 0) {
       permission("Screen Recording", model.screenGranted, "Privacy_ScreenCapture")
+      Hairline()
       permission("Accessibility", model.axGranted, "Privacy_Accessibility")
     }
   }
   private var cli: some View {
-    HStack {
-      VStack(alignment: .leading) {
-        Text("~/.local/bin/furin").font(.body.monospaced())
-        state(model.cliInstalled ? "Installed" : "Not installed", model.cliInstalled ? .good : .attention)
-      }
-      Spacer()
-      Button(t(model.cliInstalled ? "Reinstall" : "Install CLI Link")) {
+    row("Command line tool", subtitle: "~/.local/bin/furin") {
+      state(model.cliInstalled ? "Installed" : "Not installed", model.cliInstalled ? .good : .attention)
+      Button(t(model.cliInstalled ? "Reinstall" : "Install")) {
         model.perform(["cli", "install"], success: "CLI linked at ~/.local/bin/furin.")
       }.actionStyle(!model.cliInstalled)
     }
   }
   private var setup: some View {
     Group {
-      cli
-      Divider()
-      Text(t("Privacy permissions")).font(.headline)
-      permissions
-      Divider()
-      Text(t("Agent integration")).font(.headline)
-      integrations
-      Button(t("Copy MCP JSON")) { model.perform(["mcp","install","--target","json"],success:"MCP configuration copied.",copyJSON:true) }
-      Divider()
-      state(model.snapshot?.chromeHost == true ? "Chrome host registered" : "Chrome host not registered", model.snapshot?.chromeHost == true ? .good : .idle)
-      extensionButton
+      group("Permissions and CLI") { permissions; Hairline(); cli }
+      group("Agent integration") {
+        integrations
+        Button(t("Copy MCP JSON")) { model.perform(["mcp","install","--target","json"],success:"MCP configuration copied.",copyJSON:true) }
+          .padding(.top, 14)
+      }
+      group("Chrome extension") {
+        row("Chrome extension", subtitle: t(model.snapshot?.chromeHost == true ? "Chrome host registered" : "Chrome host not registered")) { extensionButton }
+      }
     }.disabled(model.working)
   }
   private var integrations: some View {
@@ -216,18 +255,26 @@ struct SettingsWindow: View {
       let skill = model.skills[brand.rawValue]
       let server = model.servers[brand.rawValue]
       let detected = skill?.detected == true || server?.detected == true
-      HStack(alignment: .top, spacing: 10) {
+      HStack(alignment: .center, spacing: 12) {
         brand.icon
-        VStack(alignment: .leading, spacing: 7) {
-          HStack { Text(t(brand.title)).font(.headline); Spacer(); state(detected ? "Detected" : "Not detected", detected ? .good : .idle) }
+        VStack(alignment: .leading, spacing: 5) {
+          Text(t(brand.title)).font(.headline)
+          if brand == .pi { Text(t("Pi uses the Skill and CLI.")).font(.caption).foregroundStyle(.secondary) }
+          if brand == .cursor { Text(t("Also supports Grok Build.")).font(.caption).foregroundStyle(.secondary) }
+          if brand != .pi && brand != .cursor, let skill {
+            let directory = URL(fileURLWithPath: skill.path).deletingLastPathComponent().deletingLastPathComponent()
+            Text((directory.path as NSString).abbreviatingWithTildeInPath).font(.caption).foregroundStyle(.secondary)
+              .lineLimit(2).truncationMode(.middle).help(directory.path)
+          }
+        }
+        Spacer(minLength: 4)
+        VStack(alignment: .trailing, spacing: 6) {
+          state(detected ? "Detected" : "Not detected", detected ? .good : .idle)
           if let skill { integration(skill, kind: "skill") }
           if let server { integration(server, kind: "mcp") }
-          if brand == .pi { Text(t("Pi uses the Skill and CLI.")).font(.caption) }
-          if brand == .cursor { Text(t("Also supports Grok Build.")).font(.caption) }
-          if brand == .other { Text("~/.agents/skills").font(.caption.monospaced()) }
-        }
-      }
-      Divider()
+        }.frame(maxWidth: 232)
+      }.padding(.vertical, 13)
+      Hairline()
     }
   }
   private func integration(_ entry: Integration, kind: String) -> some View {
@@ -253,36 +300,40 @@ struct SettingsWindow: View {
   }
   private var services: some View {
     let agents = model.agents
-    return VStack(alignment: .leading, spacing: 10) {
-      service("sh.furin.daemon", agents?.installed, agents?.loaded)
-      service("sh.furin.sense", agents?.sense.installed, agents?.sense.loaded)
-      HStack {
-        Button(t("Install & Enable")) { model.perform(["service","install"],success:"Background services enabled.") }
-          .actionStyle(agents?.loaded != true || agents?.sense.loaded != true)
+    return VStack(alignment: .leading, spacing: 0) {
+      service("Daemon", "sh.furin.daemon", agents?.installed, agents?.loaded)
+      Hairline()
+      service("Sense service", "sh.furin.sense", agents?.sense.installed, agents?.sense.loaded)
+      Hairline()
+      HStack(spacing: 8) {
+        Text(t("Services keep running after you quit Furin.")).font(.caption).foregroundStyle(.secondary)
+        Spacer()
+        Button(t(agents?.installed == true ? "Reinstall & Enable" : "Install & Enable")) { model.perform(["service","install"],success:"Background services enabled.") }
         Button(t("Disable & Uninstall")) { model.perform(["service","uninstall"],success:"Background services removed.") }
-      }
+      }.frame(minHeight: 48)
     }.disabled(model.working)
   }
-  private func service(_ name: String, _ installed: Bool?, _ loaded: Bool?) -> some View {
-    HStack {
-      Text(name).font(.body.monospaced()); Spacer()
+  private func service(_ name: String, _ id: String, _ installed: Bool?, _ loaded: Bool?) -> some View {
+    row(name, subtitle: id) {
       state(loaded == true ? "Running" : installed == true ? "Installed, stopped" : installed == nil ? "Unavailable" : "Not installed", loaded == true ? .good : .attention)
     }
   }
   private var settings: some View {
     Group {
-      languagePicker
-      Toggle(t("Show icon in Dock"), isOn: $model.showInDock)
-      Button(t("Run Setup Guide")) { model.guideStep = 0 }
-      Divider()
-      Text(t("Background services")).font(.headline)
-      services
-      Text(t("Services keep running after you quit Furin.")).font(.caption)
-      Divider()
-      Text(t("Data and logs")).font(.headline)
-      Text(model.stateDir.path).textSelection(.enabled)
-      Text("furin.sock · sense.sock · state.db").font(.body.monospaced())
-      Button(t("Open Data & Logs Folder")) { model.showData() }
+      group("General") {
+        row("Language") { languagePicker }; Hairline()
+        row("Show icon in Dock") {
+          Toggle(t("Show icon in Dock"), isOn: $model.showInDock).toggleStyle(.switch).labelsHidden()
+        }; Hairline()
+        row("Setup guide") { Button(t("Reopen")) { model.guideStep = 0 } }
+      }
+      group("Background services") { services }
+      group("Data and CLI") {
+        row("Data and logs", subtitle: (model.stateDir.path as NSString).abbreviatingWithTildeInPath + " · furin.sock · state.db") {
+          Button(t("Open in Finder")) { model.showData() }
+        }; Hairline()
+        cli
+      }
     }
   }
   private var appIcon: some View {
@@ -292,15 +343,21 @@ struct SettingsWindow: View {
     Button(t("Show Chrome Extension in Finder")) { model.showExtension() }
   }
   private var about: some View {
-    Group {
-      appIcon
-      Text("Furin").font(.largeTitle)
-      Text(t("Version") + " " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "—"))
-      Text(t("Silent until the wind moves."))
-      Divider()
-      Text(t("MIT License"))
-      Link(t("GitHub project (publisher placeholder)"), destination: URL(string:"https://github.com/OWNER/furin")!)
-      Text(t("Product names and logos are trademarks of their respective owners.")).font(.caption)
+    VStack(spacing: 24) {
+      VStack(spacing: 8) {
+        appIcon
+        Text("Furin").font(.system(size: 28, weight: .semibold))
+        Text(t("Version") + " " + version).font(.callout).foregroundStyle(.secondary)
+        Text(t("Silent until the wind moves.")).foregroundStyle(.secondary)
+      }.frame(maxWidth: .infinity).padding(.vertical, 12)
+      VStack(spacing: 0) {
+        row("License") { Text(t("MIT License")).foregroundStyle(.secondary) }
+        Hairline()
+        row("Repository") { Link(t("GitHub project (publisher placeholder)"), destination: URL(string:"https://github.com/OWNER/furin")!) }
+        Hairline()
+        Text(t("Product names and logos are trademarks of their respective owners."))
+          .font(.caption).foregroundStyle(.secondary).padding(.top, 14).frame(maxWidth: .infinity, alignment: .leading)
+      }.panel()
     }
   }
   private func guide(_ step: Int) -> some View {
@@ -318,7 +375,7 @@ struct SettingsWindow: View {
           case 0:
             appIcon
             Text(t("Let Furin watch locally at zero tokens and wake your session when the state changes."))
-            languagePicker
+            HStack { Text(t("Language")); languagePicker }
           case 1:
             if !model.cliInstalled || model.agents?.loaded != true || model.agents?.sense.loaded != true {
               Button(t("Set up CLI and services")) {
@@ -344,7 +401,7 @@ struct SettingsWindow: View {
           if step == 4 { model.finishGuide() } else { model.guideStep = step + 1 }
         }.keyboardShortcut(.defaultAction)
       }
-    }.padding(28).disabled(model.working)
+    }.padding(.horizontal, 36).padding(.top, 44).padding(.bottom, 28).disabled(model.working)
   }
 }
 private enum AgentBrand: String, CaseIterable {
@@ -369,6 +426,6 @@ private enum AgentBrand: String, CaseIterable {
       } else {
         Image(systemName: "terminal").resizable().scaledToFit()
       }
-    }.frame(width: 28, height: 28).accessibilityHidden(true)
+    }.frame(width: 32, height: 32).accessibilityHidden(true)
   }
 }

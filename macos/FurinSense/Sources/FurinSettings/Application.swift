@@ -74,12 +74,18 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
   @objc private func quitApp() { NSApp.terminate(nil) }
   @objc private func show() {
     if window == nil {
-      let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 580),
-                       styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+      let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 620),
+                       styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
       w.title = "Furin"
-      w.contentViewController = NSHostingController(rootView: SettingsWindow(model: model))
-      w.contentMinSize = NSSize(width: 680, height: 500)
-      w.setContentSize(NSSize(width: 760, height: 580))
+      w.titleVisibility = .hidden
+      w.titlebarAppearsTransparent = true
+      w.titlebarSeparatorStyle = .none
+      w.isMovableByWindowBackground = true
+      let host = NSHostingController(rootView: SettingsWindow(model: model))
+      host.sizingOptions = []
+      w.contentViewController = host
+      w.minSize = NSSize(width: 800, height: 540)
+      w.setContentSize(NSSize(width: 920, height: 620))
       w.isReleasedWhenClosed = false
       w.delegate = self
       w.center()
