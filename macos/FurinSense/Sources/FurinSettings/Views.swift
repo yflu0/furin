@@ -23,7 +23,8 @@ private extension View {
     let shape = RoundedRectangle(cornerRadius: 14)
     #if compiler(>=6.2)
     if #available(macOS 26, *) {
-      content.glassEffect(.regular, in: shape)
+      // Keep text and controls in the foreground layer during glass compositing.
+      content.background { Color.clear.glassEffect(.regular, in: shape) }
     } else {
       content.background(.regularMaterial, in: shape).overlay(shape.stroke(.quaternary))
     }
