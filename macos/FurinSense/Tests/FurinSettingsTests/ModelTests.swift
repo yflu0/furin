@@ -29,3 +29,11 @@ import Testing
   #expect(result.files.first?.status == "manual")
   #expect(result.files.first?.detected == true)
 }
+
+@Test func languageFollowsSimplifiedChineseAndDefaultsToEnglish() {
+  #expect(InterfaceLanguage.system.identifier(preferred: ["zh-CN"]) == "zh-Hans")
+  #expect(InterfaceLanguage.system.identifier(preferred: ["zh-Hant-TW"]) == "en")
+  #expect(InterfaceLanguage.system.identifier(preferred: ["de-DE"]) == "en")
+  #expect(InterfaceLanguage.english.identifier(preferred: ["zh-CN"]) == "en")
+  #expect(InterfaceLanguage.simplifiedChinese.text("Run Setup Guide") == "重新打开新手引导")
+}

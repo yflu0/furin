@@ -26,13 +26,14 @@ if (try? probe.run()) != nil {
 
 let package = Package(
     name: "FurinSense",
+    defaultLocalization: "en",
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "FurinSense", targets: ["FurinSense"]),
         .library(name: "FurinSettings", type: .dynamic, targets: ["FurinSettings"])
     ],
     targets: [
-        .target(name: "FurinSettings"),
+        .target(name: "FurinSettings", resources: [.process("Resources")]),
         .testTarget(name: "FurinSettingsTests", dependencies: ["FurinSettings"], swiftSettings: testSettings),
         .executableTarget(name: "FurinSense"),
         .testTarget(name: "FurinSenseTests", dependencies: ["FurinSense"], swiftSettings: testSettings)

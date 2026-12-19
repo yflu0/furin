@@ -11,7 +11,7 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
   private var window: NSWindow?
   private var polling: Task<Void, Never>?
   private let headline = NSMenuItem()
-  private var subscription: AnyCancellable?
+  private var subscriptions = Set<AnyCancellable>()
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     DistributedNotificationCenter.default().addObserver(self, selector: #selector(show), name: reopen, object: nil)
@@ -22,15 +22,28 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     icon?.isTemplate = true
     status.button?.image = icon
     status.button?.setAccessibilityLabel("Furin")
+    item = status
+    if let url = Bundle.main.url(forResource: "Furin", withExtension: "icns"), let image = NSImage(contentsOf: url) {
+      NSApp.applicationIconImage = image
+    }
+    model.$language.sink { [weak self] _ in Task { @MainActor in self?.buildMenus() } }.store(in: &subscriptions)
+    model.$snapshot.sink { [weak self] _ in Task { @MainActor in self?.updateHeadline() } }.store(in: &subscriptions)
+    buildMenus()
+    show()
+  }
+  private func buildMenus() {
+    guard let status = item else { return }
+    headline.menu?.removeItem(headline)
     let menu = NSMenu()
     menu.delegate = self
     menu.addItem(headline)
     add("Open Furin Settings…", #selector(show), to: menu)
+    add("Run Setup Guide", #selector(guide), to: menu)
     add("Refresh Status", #selector(refreshStatus), to: menu)
     menu.addItem(.separator())
     add("Open Logs Folder", #selector(logs), to: menu)
     let quit = add("Quit Furin", #selector(quitApp), to: menu, key: "q")
-    quit.toolTip = "Background services and watches keep running."
+    quit.toolTip = model.t("Services keep running after you quit Furin.")
     status.menu = menu
     item = status
     // A main menu also supplies standard editing and window shortcuts to the accessory window.
@@ -38,21 +51,19 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     for (title, commands) in [("Furin", [("Quit Furin", #selector(quitApp), "q")]),
                               ("Edit", [("Copy", #selector(NSText.copy(_:)), "c"), ("Select All", #selector(NSText.selectAll(_:)), "a")]),
                               ("Window", [("Close", #selector(NSWindow.performClose(_:)), "w")])] {
-      let submenu = NSMenu(title: title)
+      let submenu = NSMenu(title: model.t(title))
       for (name, action, key) in commands {
-        let command = submenu.addItem(withTitle: name, action: action, keyEquivalent: key)
+        let command = submenu.addItem(withTitle: model.t(name), action: action, keyEquivalent: key)
         if action == #selector(quitApp) { command.target = self }
       }
-      main.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = submenu
+      main.addItem(withTitle: model.t(title), action: nil, keyEquivalent: "").submenu = submenu
     }
     NSApp.mainMenu = main
-    subscription = model.$snapshot.sink { [weak self] _ in
-      Task { @MainActor in self?.updateHeadline() }
-    }
-    show()
+    updateHeadline()
   }
+  @objc private func guide() { model.guideStep = 0; show() }
   @discardableResult private func add(_ title: String, _ action: Selector, to menu: NSMenu, key: String = "") -> NSMenuItem {
-    let row = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+    let row = menu.addItem(withTitle: model.t(title), action: action, keyEquivalent: key)
     row.target = self
     return row
   }
@@ -63,12 +74,12 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
   @objc private func quitApp() { NSApp.terminate(nil) }
   @objc private func show() {
     if window == nil {
-      let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 650, height: 460),
+      let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 580),
                        styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-      w.title = "Furin Settings"
-      w.contentView = NSHostingView(rootView: SettingsWindow(model: model))
-      w.contentMinSize = NSSize(width: 620, height: 420)
-      w.setContentSize(NSSize(width: 650, height: 460))
+      w.title = "Furin"
+      w.contentViewController = NSHostingController(rootView: SettingsWindow(model: model))
+      w.contentMinSize = NSSize(width: 680, height: 500)
+      w.setContentSize(NSSize(width: 760, height: 580))
       w.isReleasedWhenClosed = false
       w.delegate = self
       w.center()
@@ -84,7 +95,7 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     polling = Task {
       while !Task.isCancelled {
         await model.refresh()
-        if model.page == .settings { await model.refreshServices() }
+        if model.guideStep != nil || model.page == .settings { await model.refreshServices() }
         do { try await Task.sleep(for: .seconds(5)) } catch { return }
       }
     }
@@ -110,7 +121,8 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     return
   }
   let app = NSApplication.shared
-  app.setActivationPolicy(.accessory)
+  let dock = UserDefaults.standard.object(forKey: "showInDock") as? Bool ?? true
+  app.setActivationPolicy(dock ? .regular : .accessory)
   let delegate = SettingsApp()
   app.delegate = delegate
   withExtendedLifetime(delegate) { app.run() }

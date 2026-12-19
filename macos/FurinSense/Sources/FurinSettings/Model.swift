@@ -5,6 +5,7 @@ import Foundation
 struct WatchRow: Decodable, Identifiable {
   let id: String
   let probe: String
+  let target: String?
   let condition: String
   let state: String
   let deadline: Int64
@@ -14,6 +15,8 @@ struct WatchRow: Decodable, Identifiable {
 struct Activity: Decodable, Identifiable {
   let id: String
   let job: String
+  let target: String?
+  let summary: String?
   let kind: String
   let time: Int64
   var date: Date { Date(timeIntervalSince1970: Double(time) / 1000) }
@@ -21,12 +24,16 @@ struct Activity: Decodable, Identifiable {
 
 struct Snapshot: Decodable {
   struct Daemon: Decodable {
+    let pid: Int?
+    let version: String?
+    let matches: Int?
     let jobs: [WatchRow]
     let activity: [Activity]
   }
   struct Permissions: Decodable {
     let screenRecording: Bool
     let accessibility: Bool
+    let ocrReady: Bool?
   }
   let stateDir: String
   let daemon: Daemon?
@@ -105,11 +112,34 @@ enum SectionPage: String, CaseIterable, Identifiable {
 
 @MainActor
 final class SettingsModel: ObservableObject {
+  private let defaults = UserDefaults.standard
+  @Published var language = InterfaceLanguage(rawValue: UserDefaults.standard.string(forKey: "language") ?? "") ?? .system {
+    didSet { defaults.set(language.rawValue, forKey: "language") }
+  }
+  @Published var showInDock = UserDefaults.standard.object(forKey: "showInDock") as? Bool ?? true {
+    didSet {
+      defaults.set(showInDock, forKey: "showInDock")
+      NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
+    }
+  }
+  @Published var guideStep: Int? = UserDefaults.standard.bool(forKey: "hasCompletedOnboarding") ? nil : 0
+  @Published var cliInstalled = false
+  func finishGuide() {
+    defaults.set(true, forKey: "hasCompletedOnboarding")
+    guideStep = nil
+  }
+  func t(_ key: String) -> String { language.text(key) }
+  var connectedCount: Int { Set((Array(skills.values) + Array(servers.values)).filter { $0.status == "connected" }.map(\.target)).count }
+  func copy(_ text: String) {
+    NSPasteboard.general.clearContents()
+    feedback = NSPasteboard.general.setString(text, forType: .string) ? "Command copied." : "Could not write to the clipboard."
+  }
   @Published var page: SectionPage = .status
   @Published private(set) var snapshot: Snapshot?
   @Published private(set) var agents: AgentState?
   @Published private(set) var refreshing = false
   @Published private(set) var working = false
+  @Published var failureDetails: String?
   @Published var feedback: String?
   @Published var statusError: String?
   @Published private(set) var skills: [String: Integration] = [:]
@@ -124,15 +154,19 @@ final class SettingsModel: ObservableObject {
     return URL(fileURLWithPath: snapshot?.stateDir ?? fallback, isDirectory: true)
   }
   var menuStatus: String {
-    guard statusError == nil else { return "Status unavailable" }
-    guard let snapshot else { return "Checking services…" }
-    guard let daemon = snapshot.daemon else { return "Daemon: Offline" }
+    guard statusError == nil else { return t("Status unavailable") }
+    guard let snapshot else { return t("Checking services…") }
+    guard let daemon = snapshot.daemon else { return t("Daemon offline") }
     let count = daemon.jobs.count
-    return "Daemon: Running · \(count) active \(count == 1 ? "watch" : "watches")"
+    return t("Daemon running") + " · " + t("Active watches") + " " + String(count)
   }
 
   func refresh() async {
     guard !refreshing else { return }
+    let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+    let link = URL(fileURLWithPath: home).appendingPathComponent(".local/bin/furin")
+    cliInstalled = (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil &&
+      link.resolvingSymlinksInPath().standardizedFileURL == Bundle.main.resourceURL?.appendingPathComponent("bin/furin").resolvingSymlinksInPath().standardizedFileURL
     refreshing = true
     defer { refreshing = false }
     do {
@@ -165,13 +199,15 @@ final class SettingsModel: ObservableObject {
       integrationError = nil
     } catch { integrationError = error.localizedDescription }
   }
-  func perform(_ args: [String], success: String, copyJSON: Bool = false) {
+  func perform(_ args: [String], first: [String]? = nil, success: String, copyJSON: Bool = false) {
     guard !working else { return }
     working = true
     feedback = nil
+    failureDetails = nil
     Task {
       defer { working = false }
       do {
+        if let first { _ = try await LocalCLI.run(first) }
         let data = try await LocalCLI.run(args)
         let result = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         if result?["status"] as? String == "manual" && !copyJSON {
@@ -186,8 +222,11 @@ final class SettingsModel: ObservableObject {
           }
         }
         feedback = success
-      } catch { feedback = error.localizedDescription }
-      if page == .setup { await refreshIntegrations() }
+      } catch {
+        feedback = "Operation failed."
+        failureDetails = error.localizedDescription
+      }
+      if args.first == "mcp" || args.first == "skill" { await refreshIntegrations() }
       if args.first == "service" { await refreshServices() }
       await refresh()
     }

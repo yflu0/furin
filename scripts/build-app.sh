@@ -26,6 +26,7 @@ install -m 644 mac/{Furin.icns,menubar-template.svg} "$resources/"
 mkdir -p "$resources/agent-icons"
 install -m 644 mac/agent-icons-png/{claude,codex,agy,pi,omp,opencode,cursor,other}.png "$resources/agent-icons/"
 install -m 644 extension/chrome/{manifest.json,reader.js,background.js} "$resources/chrome-extension/"
+cp -R macos/FurinSense/Sources/FurinSettings/Resources/*.lproj "$resources/"
 install -m 644 LICENSE "$resources/"
 expected=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
 test "$("$resources/bin/furin" --version)" = "furin $expected"
