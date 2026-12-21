@@ -58,7 +58,7 @@ enum UpdateChecker {
   static var currentVersion: String {
     if Bundle.main.bundleIdentifier == "sh.furin.app",
        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String { return version }
-    return "0.1.2"
+    return "0.1.3"
   }
 
   private struct Release: Decodable {

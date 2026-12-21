@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3] - 2026-12-21
+
+- Fixed a race after `launchctl bootout` that could report `cannot identify socket peer` when the daemon was shutting down. Cleanup now handles closing and stale `furin.sock` sockets and removes `~/.furin` on the first pass.
+- Fixed **Quit Furin** getting stuck while the cleanup result sheet was open. Quitting after cleanup now removes the settings lock and prevents preference files from reappearing.
+- Fixed cleanup details collapsing to zero height in the result sheet. Short lists fit their contents, and longer lists of items needing attention can be scrolled.
+- Added `~/Library/Caches/FurinSense` to the cleanup preview and removal steps. Running cleanup again reports the cache as absent.
+
 ## [0.1.2] - 2026-12-21
 
 - Download and install updates from About or the menu bar. Furin shows download progress, supports cancellation, verifies the GitHub Release DMG against its SHA-256 checksum, checks the app identity, version and signature, then atomically moves the new app into place and relaunches it. If the move fails, Furin restores the previous app.

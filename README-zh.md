@@ -25,11 +25,11 @@
 
 V0.1 支持 **Apple Silicon 和 macOS Sonoma 14 及以上版本**。浏览器探针支持 Chrome/Chromium；文件和命令探针无需安装浏览器扩展或获取录屏权限。
 
-**DMG 安装。** 将镜像和校验文件下载到同一目录，再运行以下命令。[v0.1.2 发布页](https://github.com/yflu0/furin/releases/tag/v0.1.2)
+**DMG 安装。** 将镜像和校验文件下载到同一目录，再运行以下命令。[v0.1.3 发布页](https://github.com/yflu0/furin/releases/tag/v0.1.3)
 
 ```sh
-shasum -a 256 -c Furin-0.1.2-arm64.dmg.sha256
-open Furin-0.1.2-arm64.dmg
+shasum -a 256 -c Furin-0.1.3-arm64.dmg.sha256
+open Furin-0.1.3-arm64.dmg
 ```
 
 如果安装的是 ad-hoc 签名构建，核对校验和后仍被 macOS 拦截，请前往「系统设置 → 隐私与安全性」，为 Furin 选择「仍要打开」。

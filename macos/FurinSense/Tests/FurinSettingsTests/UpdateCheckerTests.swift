@@ -83,7 +83,7 @@ private func result(current: String = "0.1.1", tag: String = "v0.1.2", draft: Bo
   #expect(request.timeoutInterval == 10)
   #expect(request.allHTTPHeaderFields == ["User-Agent": "Furin/0.1.1", "Accept": "application/vnd.github+json", "Accept-Language": "*"])
   #expect(request.httpMethod == "GET" && request.httpBody == nil)
-  #expect(UpdateChecker.currentVersion == "0.1.2")
+  #expect(UpdateChecker.currentVersion == "0.1.3")
   for status in [403, 429] {
     #expect(UpdateChecker.result(Data(), status: status, current: "0.1.1") == .failed(.rateLimit))
   }
