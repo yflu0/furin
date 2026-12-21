@@ -632,6 +632,7 @@ pub async fn run(state: &Path, dry: bool) -> Result<(Value, u8)> {
     }
     for rel in [
         "Library/Caches/sh.furin.app",
+        "Library/Caches/FurinSense",
         "Library/Saved Application State/sh.furin.app.savedState",
         "Library/HTTPStorages/sh.furin.app",
     ] {

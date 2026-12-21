@@ -76,6 +76,9 @@ fn full_preview_cleanup_and_second_run() {
     write(&prefs, b"temporary preferences");
     write(&h.join("tmp/sh.furin.settings.lock"), b"");
     write(&h.join("Library/Caches/sh.furin.app/cache"), b"cache");
+    let sense_cache = h.join("Library/Caches/FurinSense");
+    let cached_model = sense_cache.join("com.apple.e5rt.e5bundlecache/model");
+    write(&cached_model, b"cache");
     let extra = h.join("Library/Caches/sh.furin.unrelated/cache");
     write(&extra, b"keep");
     run(&["cli", "install"]);
@@ -99,12 +102,19 @@ fn full_preview_cleanup_and_second_run() {
     let plan = run(&["cleanup", "--dry-run"]);
     assert_eq!(run(&["cleanup"]), plan);
     assert_eq!(plan["dry_run"], true);
+    assert!(plan["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["path"] == json!(sense_cache) && item["status"] == "planned"));
+    assert!(cached_model.is_file());
     assert!(prefs.exists() && data.exists() && Path::new(&host).exists());
     assert!(files
         .iter()
         .all(|f| Path::new(f["path"].as_str().unwrap()).is_file()));
     let result = run(&["cleanup", "--yes"]);
     assert_eq!(result["dry_run"], false);
+    assert!(!sense_cache.exists());
     for (preview, item) in plan["items"]
         .as_array()
         .unwrap()
