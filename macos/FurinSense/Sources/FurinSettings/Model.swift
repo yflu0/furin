@@ -116,7 +116,11 @@ enum SectionPage: String, CaseIterable, Identifiable {
 @MainActor
 final class SettingsModel: ObservableObject {
   private let defaults: UserDefaults
-  init(defaults: UserDefaults = .standard) {
+  private let preferencesDomain: String
+  private let preferencesFile: URL?
+  init(defaults: UserDefaults = .standard, preferencesDomain: String = "sh.furin.app", preferencesFile: URL? = nil) {
+    self.preferencesDomain = preferencesDomain
+    self.preferencesFile = preferencesFile
     self.defaults = defaults
     language = InterfaceLanguage(rawValue: defaults.string(forKey: "language") ?? "") ?? .system
     showInDock = defaults.object(forKey: "showInDock") as? Bool ?? true
@@ -151,10 +155,30 @@ final class SettingsModel: ObservableObject {
     }
   }
 
+  func beginCleanupExit() -> Bool {
+    switch cleanup {
+    case .finished, .failed:
+      erasedPreferences = true
+      cleanup = .quitting
+      return true
+    default: return false
+    }
+  }
+
   func clearPreferences() {
     guard erasedPreferences else { return }
-    defaults.removePersistentDomain(forName: "sh.furin.app")
+    defaults.removePersistentDomain(forName: preferencesDomain)
     defaults.synchronize()
+    // cfprefsd can materialize an empty binary plist when synchronizing the deletion.
+    if let preferencesFile,
+       let attributes = try? FileManager.default.attributesOfItem(atPath: preferencesFile.path),
+       attributes[.type] as? FileAttributeType == .typeRegular,
+       let size = attributes[.size] as? Int, size <= 4096,
+       let data = try? Data(contentsOf: preferencesFile),
+       let values = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+       values.isEmpty {
+      try? FileManager.default.removeItem(at: preferencesFile)
+    }
   }
 
   @Published var language: InterfaceLanguage {
@@ -357,6 +381,7 @@ final class SettingsModel: ObservableObject {
     }
   }
   func refreshIntegrations() async {
+    guard !cleanup.locksSettings else { return }
     do {
       async let skill = LocalCLI.run(["skill", "status"])
       async let mcp = LocalCLI.run(["mcp", "status"])

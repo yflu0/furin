@@ -19,6 +19,7 @@ private struct Indicator: View {
 }
 struct SettingsWindow: View {
   @ObservedObject var model: SettingsModel
+  let quitAfterCleanup: () -> Void
   @Environment(\.openURL) private var openURL
   private func t(_ key: String) -> String { model.t(key) }
   private let example = "furin watch fs /tmp/furin-ready --until 'exists()' --wake notify"
@@ -50,8 +51,8 @@ struct SettingsWindow: View {
     .buttonStyle(QuietButton())
     .environment(\.locale, Locale(identifier: model.language.identifier()))
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .sheet(isPresented: Binding(get: { model.cleanup != .idle }, set: { if !$0 { model.cancelCleanup() } })) {
-      CleanupSheet(model: model)
+    .sheet(isPresented: Binding(get: { model.cleanup.presentsSheet }, set: { if !$0 { model.cancelCleanup() } })) {
+      CleanupSheet(model: model, quitAfterCleanup: quitAfterCleanup)
     }
     .task(id: model.page) { await refresh() }
     .task(id: model.guideStep) { if model.guideStep != nil { await refresh() } }

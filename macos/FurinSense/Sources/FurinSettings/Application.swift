@@ -6,9 +6,12 @@ private let reopen = Notification.Name("sh.furin.settings.reopen")
 
 @MainActor
 private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
-  private let model = SettingsModel()
+  private let model: SettingsModel
   private let lockPath: String
-  init(lockPath: String) { self.lockPath = lockPath }
+  init(model: SettingsModel, lockPath: String) {
+    self.model = model
+    self.lockPath = lockPath
+  }
   private var item: NSStatusItem?
   private var window: NSWindow?
   private var polling: Task<Void, Never>?
@@ -99,8 +102,29 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
   }
   @objc private func refreshStatus() { Task { await model.refreshPermissions(); updateHeadline() } }
   @objc private func logs() { if !model.showData() { show() } }
-  @objc private func quitApp() { NSApp.terminate(nil) }
+  @objc private func quitApp() {
+    if model.beginCleanupExit() {
+      // Let SwiftUI finish dispatching the button press before closing its window.
+      DispatchQueue.main.async { self.exitAfterCleanup() }
+    } else if model.cleanup != .quitting {
+      NSApp.terminate(nil)
+    }
+  }
+
+  private func exitAfterCleanup() -> Never {
+    polling?.cancel()
+    if let window {
+      for sheet in window.sheets { window.endSheet(sheet) }
+      window.close()
+    }
+    model.clearPreferences()
+    unlink(lockPath)
+    // The cleanup subprocess has finished. AppKit can veto termination with a sheet
+    // attached or persist window preferences during teardown. No more work is pending.
+    Darwin._exit(EXIT_SUCCESS)
+  }
   @objc private func show() {
+    guard model.cleanup != .quitting else { return }
     if window == nil {
       let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 620),
                        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -109,7 +133,7 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
       w.titlebarAppearsTransparent = true
       w.titlebarSeparatorStyle = .none
       w.isMovableByWindowBackground = true
-      let host = NSHostingController(rootView: SettingsWindow(model: model))
+      let host = NSHostingController(rootView: SettingsWindow(model: model, quitAfterCleanup: { [weak self] in self?.quitApp() }))
       host.sizingOptions = []
       w.contentViewController = host
       w.minSize = NSSize(width: 800, height: 540)
@@ -143,11 +167,11 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     }
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    if model.cleanup == .running { return .terminateCancel }
+    if model.beginCleanupExit() { exitAfterCleanup() }
+    if model.cleanup == .running || model.cleanup == .quitting { return .terminateCancel }
     return model.finishInstallBeforeQuitting() ? .terminateLater : .terminateNow
   }
   func applicationWillTerminate(_ notification: Notification) {
-    model.clearPreferences()
     unlink(lockPath)
   }
   func windowWillClose(_ notification: Notification) { polling?.cancel() }
@@ -160,7 +184,23 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
 // Only GUI launches contend for this lock. A launchd helper can serve alongside the UI.
 @_cdecl("FurinRunSettings")
 @MainActor public func runSettings() {
-  let path = FileManager.default.temporaryDirectory.appendingPathComponent("sh.furin.settings.lock").path
+  let files = FileManager.default
+  guard let account = getpwuid(geteuid()) else { return }
+  let login = URL(fileURLWithPath: String(cString: account.pointee.pw_dir), isDirectory: true).resolvingSymlinksInPath()
+  let home = ProcessInfo.processInfo.environment["HOME"].map { URL(fileURLWithPath: $0, isDirectory: true).resolvingSymlinksInPath() } ?? login
+  let isolated = home.path != login.path
+  let prefs = home.appendingPathComponent("Library/Preferences/sh.furin.app.plist")
+  let domain = isolated ? prefs.deletingPathExtension().path : "sh.furin.app"
+  let defaults = isolated ? UserDefaults(suiteName: domain) : .standard
+  guard let defaults else { return }
+  let tmp = isolated ? home.appendingPathComponent("tmp") : files.temporaryDirectory
+  if isolated {
+    guard tmp.resolvingSymlinksInPath().path == tmp.path,
+          prefs.resolvingSymlinksInPath().path == prefs.path else { return }
+    do { try files.createDirectory(at: tmp, withIntermediateDirectories: true) }
+    catch { return }
+  }
+  let path = tmp.appendingPathComponent("sh.furin.settings.lock").path
   let fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
   guard fd >= 0 else { perror("Furin GUI lock"); return }
   defer { close(fd) }
@@ -171,9 +211,10 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     return
   }
   let app = NSApplication.shared
-  let dock = UserDefaults.standard.object(forKey: "showInDock") as? Bool ?? true
+  let dock = defaults.object(forKey: "showInDock") as? Bool ?? true
   app.setActivationPolicy(dock ? .regular : .accessory)
-  let delegate = SettingsApp(lockPath: path)
+  let model = SettingsModel(defaults: defaults, preferencesDomain: domain, preferencesFile: prefs)
+  let delegate = SettingsApp(model: model, lockPath: path)
   app.delegate = delegate
   withExtendedLifetime(delegate) { app.run() }
 }

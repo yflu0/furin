@@ -13,7 +13,11 @@ struct CleanupReport: Decodable, Equatable {
 }
 
 enum CleanupPhase: Equatable {
-  case idle, confirm, running, finished(CleanupReport), failed(String)
+  case idle, confirm, running, finished(CleanupReport), failed(String), quitting
+
+  var presentsSheet: Bool {
+    self != .idle && self != .quitting
+  }
 
   var locksSettings: Bool {
     switch self {
@@ -25,12 +29,14 @@ enum CleanupPhase: Equatable {
 
 struct CleanupSheet: View {
   @ObservedObject var model: SettingsModel
+  let quitAfterCleanup: () -> Void
   private func t(_ key: String) -> String { model.t(key) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       switch model.cleanup {
-      case .idle, .confirm: confirmation
+      case .idle, .quitting: EmptyView()
+      case .confirm: confirmation
       case .running:
         HStack { ProgressView().controlSize(.small); Text(t("Cleaning up…")) }
       case .finished(let report): result(report)
@@ -94,7 +100,7 @@ struct CleanupSheet: View {
     HStack {
       Spacer()
       if retry { Button(t("Try Again")) { Task { await model.executeCleanup() } } }
-      Button(t("Quit Furin")) { NSApp.terminate(nil) }.keyboardShortcut(.defaultAction)
+      Button(t("Quit Furin"), action: quitAfterCleanup).keyboardShortcut(.defaultAction)
     }
   }
 }
