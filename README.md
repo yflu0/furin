@@ -25,11 +25,11 @@ Furin lets an agent hand a condition and deadline to a local daemon. For example
 
 V0.1 targets **Apple Silicon, macOS Sonoma 14 or later**, and Chrome/Chromium for browser observations. Filesystem and command watches work without browser integration or screen recording permission.
 
-**DMG.** Download the disk image and its checksum file into the same directory, then run the commands below. [v0.1.1 release](https://github.com/yflu0/furin/releases/tag/v0.1.1)
+**DMG.** Download the disk image and its checksum file into the same directory, then run the commands below. [v0.1.2 release](https://github.com/yflu0/furin/releases/tag/v0.1.2)
 
 ```sh
-shasum -a 256 -c Furin-0.1.1-arm64.dmg.sha256
-open Furin-0.1.1-arm64.dmg
+shasum -a 256 -c Furin-0.1.2-arm64.dmg.sha256
+open Furin-0.1.2-arm64.dmg
 ```
 
 For an ad-hoc signed build, if macOS blocks the first launch after you verify the checksum, choose **Open Anyway** for Furin in System Settings → Privacy & Security.

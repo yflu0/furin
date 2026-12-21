@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "furin-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "furin-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "core-foundation",
@@ -442,7 +442,7 @@ dependencies = [
 
 [[package]]
 name = "furin-mcp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "furin-core",
@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "furin-probes"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -474,7 +474,7 @@ dependencies = [
 
 [[package]]
 name = "furin-sense-client"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "libc",
@@ -484,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "furin-wake"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "furin-core",

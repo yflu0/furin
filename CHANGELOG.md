@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.2] - 2026-12-21
+
+- Download and install updates from About or the menu bar. Furin shows download progress, supports cancellation, verifies the GitHub Release DMG against its SHA-256 checksum, checks the app identity, version and signature, then atomically moves the new app into place and relaunches it. If the move fails, Furin restores the previous app.
+- On startup and status refresh, Furin detects an older running daemon, reloads the managed furind and FurinSense services, and repairs an installed CLI link that points to an older copy.
+- Before uninstalling, use Settings → Uninstall & Cleanup to review and confirm removal of Furin data and integrations. From the CLI, preview with `furin cleanup --dry-run`, apply with `furin cleanup --yes`, and add `--json` for per-item results. Cleanup preserves other apps, skills and MCP entries.
+- Refreshed all eight agent icons with official artwork and light and dark appearance support, including the official Codex variants.
+- Moved Check for Updates and the setup guide into About, removed the persistent header button and duplicate cards, and aligned the language picker and other right-hand controls in Settings.
+
 ## [0.1.1] - 2026-12-19
 
 - Added manual update checks in Settings and the menu bar, with release notes and an Apple Silicon DMG download when available.
