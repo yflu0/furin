@@ -94,6 +94,8 @@ fn full_preview_cleanup_and_second_run() {
     write(&unrelated_manifest, b"keep");
     let data = h.join(".furin");
     write(&data.join("state.db"), b"fixture");
+    drop(std::os::unix::net::UnixListener::bind(data.join("furin.sock")).unwrap());
+    assert!(data.join("furin.sock").exists());
     let plan = run(&["cleanup", "--dry-run"]);
     assert_eq!(run(&["cleanup"]), plan);
     assert_eq!(plan["dry_run"], true);
@@ -219,4 +221,22 @@ fn custom_state_recorded_by_launchd_preserves_neighbor_files() {
     call(h, &["cleanup", "--yes"], 0);
     assert!(!state.join("state.db").exists() && !state.join("specs.key").exists());
     assert!(state.join("specs/notes").exists() && state.join("keep.txt").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn live_unrecognized_listener_keeps_its_state_directory() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let state = dir.path().join(".furin");
+    fs::create_dir(&state).unwrap();
+    let socket = state.join("furin.sock");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let result = call(dir.path(), &["cleanup", "--yes"], 3);
+    assert!(result["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["status"] == "failed"
+            && item["reason"] == "unrecognized process using furin.sock"));
+    assert!(socket.exists());
 }

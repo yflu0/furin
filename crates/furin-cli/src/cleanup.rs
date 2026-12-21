@@ -177,6 +177,15 @@ fn service(
             String::from_utf8_lossy(&out.stderr).trim()
         );
         if loaded && !dry {
+            let pid = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .find_map(|line| {
+                    line.trim()
+                        .strip_prefix("pid = ")?
+                        .parse::<libc::pid_t>()
+                        .ok()
+                        .filter(|p| *p > 1)
+                });
             let out = Command::new(launchctl)
                 .args(["bootout", &target])
                 .output()?;
@@ -185,6 +194,15 @@ fn service(
                 "launchctl bootout: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             );
+            // bootout can return while the former service still holds its socket and lock.
+            if let Some(pid) = pid {
+                for _ in 0..20 {
+                    if unsafe { libc::kill(pid, 0) } != 0 {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            }
         }
     }
     if plist.is_some() && !dry {
@@ -264,26 +282,9 @@ async fn stop_peer(root: &Path, socket: &str, dry: bool) -> Result<()> {
     if !meta.file_type().is_socket() {
         return Ok(());
     }
-    let stream = match tokio::net::UnixStream::connect(path).await {
-        Ok(s) => s,
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
-            return Ok(())
-        }
-        Err(e) => return Err(e.into()),
+    let Some((stream, pid, image)) = probe_peer(&path, identify_peer).await? else {
+        return Ok(());
     };
-    let cred = stream.peer_cred()?;
-    ensure!(
-        cred.uid() == unsafe { libc::geteuid() },
-        "unexpected socket owner"
-    );
-    let pid = cred
-        .pid()
-        .filter(|p| *p > 1)
-        .context("unknown socket peer")?;
-    let mut buf = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    let len = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
-    ensure!(len > 0, "cannot identify socket peer");
-    let image = Path::new(OsStr::from_bytes(&buf[..len as usize]));
     let exe = std::env::current_exe()?.canonicalize()?;
     let owned = image == exe
         || image == exe.with_file_name("furind")
@@ -296,13 +297,18 @@ async fn stop_peer(root: &Path, socket: &str, dry: bool) -> Result<()> {
         .any(|p| image.ends_with(Path::new("Furin.app/Contents").join(p)));
     ensure!(owned, "unrecognized process using {socket}");
     if !dry {
-        ensure!(
-            unsafe { libc::kill(pid, libc::SIGTERM) } == 0,
-            "cannot stop process using {socket}"
-        );
+        if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::ESRCH) {
+                return Ok(());
+            }
+            return Err(err).with_context(|| format!("cannot stop process using {socket}"));
+        }
         drop(stream);
         for _ in 0..100 {
-            if unsafe { libc::kill(pid, 0) } != 0 {
+            // A foreground daemon can remain as a zombie until its parent reaps it.
+            // kill(pid, 0) succeeds in that state, but the executable is already gone.
+            if process_image(pid).is_err_and(|e| e.raw_os_error() == Some(libc::ESRCH)) {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
@@ -310,6 +316,71 @@ async fn stop_peer(root: &Path, socket: &str, dry: bool) -> Result<()> {
         bail!("process using {socket} has not stopped");
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn identify_peer(stream: &tokio::net::UnixStream) -> std::io::Result<(libc::pid_t, PathBuf)> {
+    use std::io::Error;
+    let cred = stream.peer_cred()?;
+    if cred.uid() != unsafe { libc::geteuid() } {
+        return Err(Error::new(
+            ErrorKind::PermissionDenied,
+            "unexpected socket owner",
+        ));
+    }
+    let pid = cred
+        .pid()
+        .filter(|pid| *pid > 1)
+        .ok_or_else(|| Error::from_raw_os_error(libc::ESRCH))?;
+    Ok((pid, process_image(pid)?))
+}
+
+#[cfg(target_os = "macos")]
+fn process_image(pid: libc::pid_t) -> std::io::Result<PathBuf> {
+    let mut buf = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let len = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    if len <= 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(PathBuf::from(OsStr::from_bytes(&buf[..len as usize])))
+}
+
+#[cfg(target_os = "macos")]
+async fn probe_peer(
+    path: &Path,
+    mut identify: impl FnMut(&tokio::net::UnixStream) -> std::io::Result<(libc::pid_t, PathBuf)>,
+) -> Result<Option<(tokio::net::UnixStream, libc::pid_t, PathBuf)>> {
+    let mut retried = false;
+    loop {
+        let stream = match tokio::net::UnixStream::connect(path).await {
+            Ok(stream) => stream,
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => {
+                return Ok(None)
+            }
+            Err(e) => return Err(e.into()),
+        };
+        match identify(&stream) {
+            Ok((pid, image)) => return Ok(Some((stream, pid, image))),
+            // The kernel can lose the peer between connect, peer_cred and proc_pidpath.
+            Err(e)
+                if !retried
+                    && matches!(
+                        e.raw_os_error(),
+                        Some(
+                            libc::ENOTCONN
+                                | libc::ECONNRESET
+                                | libc::EINVAL
+                                | libc::ESRCH
+                                | libc::EPIPE
+                                | libc::ENOENT
+                        )
+                    ) =>
+            {
+                retried = true
+            }
+            Err(e) => return Err(e).context("cannot identify socket peer"),
+        }
+    }
 }
 
 fn gui_lock(report: &mut Inventory) {
@@ -606,6 +677,43 @@ mod tests {
         fs::write(&command, format!("#!/bin/sh\ncase \"$1:$2\" in print:gui/*/{label}|bootout:gui/*/{label}) exit 0;; *) exit 5;; esac\n")).unwrap();
         assert!(service(&path, label, Some(&command), false, &mut roots).unwrap());
         assert!(!path.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn disappearing_peer_is_reprobed_before_cleanup() {
+        use std::os::unix::net::UnixListener;
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let path = dir.path().join("furin.sock");
+        for errno in [
+            libc::ENOTCONN,
+            libc::ECONNRESET,
+            libc::EINVAL,
+            libc::ESRCH,
+            libc::EPIPE,
+        ] {
+            let mut listener = Some(UnixListener::bind(&path).unwrap());
+            let result = probe_peer(&path, |_| {
+                drop(listener.take().unwrap());
+                Err(std::io::Error::from_raw_os_error(errno))
+            })
+            .await
+            .unwrap();
+            assert!(result.is_none());
+            fs::remove_file(&path).unwrap();
+        }
+        let _listener = UnixListener::bind(&path).unwrap();
+        let mut probes = 0;
+        let result = probe_peer(&path, |_| {
+            probes += 1;
+            Err(std::io::Error::from_raw_os_error(libc::ESRCH))
+        })
+        .await;
+        assert_eq!(probes, 2);
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("cannot identify socket peer"));
     }
 
     #[test]
