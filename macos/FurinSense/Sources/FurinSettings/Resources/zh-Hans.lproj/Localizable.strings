@@ -172,3 +172,26 @@
 "cleanup.cli" = "命令行工具";
 "cleanup.preferences" = "应用偏好设置";
 "cleanup.lock" = "设置窗口锁文件";
+
+"Download & Install" = "下载并安装";
+"View Release Notes" = "查看发布说明";
+"View Available Update…" = "查看可用更新…";
+"Downloading…" = "正在下载…";
+"Preparing installation…" = "正在准备安装…";
+"Verifying disk image…" = "正在校验磁盘映像…";
+"The release is missing its disk image or checksum." = "此版本缺少磁盘映像或校验文件。";
+"Move Furin to a writable Applications folder to install updates." = "当前位置无法替换应用。请将 Furin 移至可写的“应用程序”文件夹后再安装更新。";
+"The release asset could not be downloaded." = "无法下载此版本的发布文件。";
+"The disk image does not match its release checksum." = "磁盘映像与发布的校验值不匹配。";
+"The disk image could not be mounted." = "无法挂载磁盘映像。";
+"The update contains an unexpected app or version." = "更新中的应用标识或版本不符合预期。";
+"The app failed code signature verification." = "应用未通过代码签名校验。";
+"The new app could not be staged for installation." = "无法将新版应用拷贝到安装目录。";
+"The update volume could not be ejected." = "无法推出更新磁盘映像。";
+"The replacement helper could not be started." = "无法启动更新替换助手。";
+"Updating background components…" = "正在更新后台组件…";
+"Background components are up to date." = "后台组件已与当前应用同步。";
+"Open Settings → Background services and choose Reinstall & Enable." = "请前往“设置 → 后台服务”，点击“重装并启用”。";
+"The daemon did not report the app version." = "守护进程的版本仍与应用不一致。";
+"The update could not be installed. The previous app has been restored." = "更新安装失败，已恢复原应用。";
+"Furin is on a read-only volume. Move it to Applications to install updates." = "Furin 正从只读卷运行。请将它移至“应用程序”文件夹后再安装更新。";

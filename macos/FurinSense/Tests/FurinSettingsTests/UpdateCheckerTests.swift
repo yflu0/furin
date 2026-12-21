@@ -41,6 +41,7 @@ private func result(current: String = "0.1.1", tag: String = "v0.1.2", draft: Bo
   #expect(update.tag == "v0.1.2")
   #expect(update.page.absoluteString == releases + "tag/v0.1.2")
   #expect(update.dmg?.absoluteString == releases + "download/v0.1.2/" + filename)
+  #expect(update.checksum?.lastPathComponent == filename + ".sha256")
   #expect(update.summary == "New release notes.")
 }
 
@@ -55,6 +56,16 @@ private func result(current: String = "0.1.1", tag: String = "v0.1.2", draft: Bo
     #expect(update.page.absoluteString == releases + "tag/v0.1.2")
   }
   #expect(try result(page: "https://example.com/tag/v0.1.2") == .failed(.invalid))
+}
+
+@Test func missingOrWrongVersionChecksumAllowsOnlyManualDownload() throws {
+  for name in ["Furin-0.1.1-arm64.dmg.sha256", "Furin-0.1.2-x86_64.dmg.sha256", "other"] {
+    guard case let .available(update) = try result(assets: [asset(filename), asset(name)]) else {
+      Issue.record("Expected release details")
+      return
+    }
+    #expect(update.dmg != nil && update.checksum == nil)
+  }
 }
 
 @Test func onlyNewerStableReleasesAreOffered() throws {
@@ -92,6 +103,8 @@ private func result(current: String = "0.1.1", tag: String = "v0.1.2", draft: Bo
 
 @Test func updateMessagesLoadInBothLanguages() {
   for (key, chinese) in [
+    ("View Release Notes", "查看发布说明"), ("Download & Install", "下载并安装"),
+    ("Preparing installation…", "正在准备安装…"), ("Verifying disk image…", "正在校验磁盘映像…"),
     ("Version", "版本"), ("Check for Updates…", "检查更新…"), ("Check for Updates", "检查更新"),
     ("Checking…", "正在检查…"), ("Open Release Page", "打开 Release 页面"), ("Download DMG", "下载 DMG"),
     ("Furin is up to date.", "Furin 已是最新版本。"), ("Furin %@ is available.", "发现新版本 Furin %@。"),

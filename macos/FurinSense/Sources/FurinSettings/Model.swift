@@ -169,6 +169,10 @@ final class SettingsModel: ObservableObject {
   }
   @Published var guideStep: Int?
   @Published private(set) var updateState: UpdateState = .idle
+  @Published private(set) var installPhase: InstallPhase = .idle
+  private var installTask: Task<Void, Never>?
+  private var quittingDuringInstall = false
+  private var alignment = ServiceAlignment()
   @Published var revealUpdates = false
 
   func showUpdateDetails() {
@@ -177,10 +181,51 @@ final class SettingsModel: ObservableObject {
     revealUpdates = true
   }
 
-  func checkForUpdates() {
-    guard updateState != .checking else { return }
+  func checkForUpdates(afterInstallFailure: Bool = false) {
+    guard updateState != .checking, installTask == nil else { return }
+    installPhase = .idle
     updateState = .checking
-    Task { updateState = await UpdateChecker.check() }
+    Task {
+      updateState = await UpdateChecker.check()
+      if afterInstallFailure, case .available = updateState {
+        installPhase = .failed("The update could not be installed. The previous app has been restored.")
+      }
+    }
+  }
+
+  func installUpdate(_ update: AvailableUpdate) {
+    guard installTask == nil, !working, cleanup == .idle, updateState == .available(update) else { return }
+    working = true
+    installPhase = .downloading(0, 0)
+    installTask = Task {
+      var installed = false
+      do {
+        try await UpdateInstaller.install(update, at: Bundle.main.bundleURL) { phase in
+          if case .downloading(let bytes, _) = phase {
+            guard case .downloading(let previous, _) = self.installPhase, bytes >= previous else { return }
+          }
+          self.installPhase = phase
+        }
+        installed = true
+      } catch {
+        installPhase = Task.isCancelled ? .idle : .failed((error as? InstallFailure)?.rawValue ?? error.localizedDescription)
+      }
+      installTask = nil
+      working = false
+      if quittingDuringInstall { NSApp.reply(toApplicationShouldTerminate: true) }
+      else if installed { NSApp.terminate(nil) }
+    }
+  }
+
+  func finishInstallBeforeQuitting() -> Bool {
+    guard let installTask else { return false }
+    quittingDuringInstall = true
+    installTask.cancel()
+    return true
+  }
+
+  func cancelDownload() {
+    if case .downloading = installPhase { installTask?.cancel() }
   }
 
   @Published var cliInstalled = false
@@ -226,14 +271,15 @@ final class SettingsModel: ObservableObject {
     guard !cleanup.locksSettings, !refreshing else { return }
     let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
     let link = URL(fileURLWithPath: home).appendingPathComponent(".local/bin/furin")
-    cliInstalled = (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil &&
-      link.resolvingSymlinksInPath().standardizedFileURL == Bundle.main.resourceURL?.appendingPathComponent("bin/furin").resolvingSymlinksInPath().standardizedFileURL
+    let cli = CLILink.inspect(link, bundled: Bundle.main.resourceURL?.appendingPathComponent("bin/furin"))
+    cliInstalled = cli == .current
     refreshing = true
     defer { refreshing = false }
     do {
       let current = try decode(Snapshot.self, await LocalCLI.run(["status"]))
       snapshot = current
       statusError = nil
+      await alignServices(daemon: current.daemon?.version, cli: cli)
     } catch {
       snapshot = nil
       statusError = error.localizedDescription
@@ -241,6 +287,45 @@ final class SettingsModel: ObservableObject {
     screenGranted = snapshot?.sense?.screenRecording ?? CGPreflightScreenCaptureAccess()
     axGranted = snapshot?.sense?.accessibility ?? AXIsProcessTrusted()
   }
+  private func alignServices(daemon: String?, cli: CLILink) async {
+    guard !working, cleanup == .idle, !alignment.attempted, Bundle.main.bundleIdentifier == "sh.furin.app" else { return }
+    let older = ServiceAlignment.older(daemon, than: UpdateChecker.currentVersion)
+    guard older || cli == .stale else { return }
+    if older { await refreshServices() }
+    let managed = agents?.installed == true || agents?.loaded == true
+    guard !working, cleanup == .idle, alignment.begin(older: older, managed: managed, link: cli) else { return }
+    working = true
+    defer { working = false }
+    feedback = "Updating background components…"
+    failureDetails = nil
+    do {
+      if older && managed {
+        _ = try await LocalCLI.run(["service", "reinstall"])
+        let current = try decode(Snapshot.self, await LocalCLI.run(["status"]))
+        snapshot = current
+        guard current.daemon?.version == UpdateChecker.currentVersion else {
+          throw CommandFailure(message: "The daemon did not report the app version.")
+        }
+      }
+      if cli == .stale {
+        _ = try await LocalCLI.run(["cli", "install"])
+        cliInstalled = true
+      }
+      feedback = "Background components are up to date."
+    } catch {
+      feedback = "Open Settings → Background services and choose Reinstall & Enable."
+      failureDetails = error.localizedDescription
+    }
+  }
+
+  func enableServices() {
+    let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+    let link = URL(fileURLWithPath: home).appendingPathComponent(".local/bin/furin")
+    let cli = CLILink.inspect(link, bundled: Bundle.main.resourceURL?.appendingPathComponent("bin/furin"))
+    perform(["service", agents?.installed == true ? "reinstall" : "install"],
+            first: cli == .stale ? ["cli", "install"] : nil, success: "Background services enabled.")
+  }
+
   private var lastPermissionRefresh: ContinuousClock.Instant?
   private var renewingPermissions = false
   func refreshPermissions() async {

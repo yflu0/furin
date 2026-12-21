@@ -35,6 +35,8 @@ struct AvailableUpdate: Equatable {
   let summary: String
   let page: URL
   let dmg: URL?
+  let checksum: URL?
+  var version: String { tag.hasPrefix("v") ? String(tag.dropFirst()) : tag }
 }
 
 enum UpdateState: Equatable {
@@ -116,12 +118,15 @@ enum UpdateChecker {
     guard let page = releaseURL(release.htmlUrl, path: "tag/" + release.tagName) else {
       return .failed(.invalid)
     }
-    let dmg = release.assets.lazy.compactMap { asset -> URL? in
-      guard asset.name.hasPrefix("Furin-"), asset.name.hasSuffix("-arm64.dmg"), !asset.name.contains("/") else { return nil }
-      return releaseURL(asset.browserDownloadUrl, path: "download/" + release.tagName + "/" + asset.name)
-    }.first
+    let version = release.tagName.hasPrefix("v") ? String(release.tagName.dropFirst()) : release.tagName
+    let name = "Furin-" + version + "-arm64.dmg"
+    func assetURL(_ name: String) -> URL? {
+      release.assets.lazy.filter { $0.name == name }.compactMap {
+        releaseURL($0.browserDownloadUrl, path: "download/" + release.tagName + "/" + name)
+      }.first
+    }
     let notes = release.body?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    return .available(AvailableUpdate(tag: release.tagName, summary: String(notes.prefix(240)), page: page, dmg: dmg))
+    return .available(AvailableUpdate(tag: release.tagName, summary: String(notes.prefix(240)), page: page, dmg: assetURL(name), checksum: assetURL(name + ".sha256")))
   }
 
   private static func releaseURL(_ string: String, path: String) -> URL? {

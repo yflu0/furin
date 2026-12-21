@@ -172,3 +172,26 @@
 "cleanup.cli" = "Command-line tool";
 "cleanup.preferences" = "App preferences";
 "cleanup.lock" = "Settings lock";
+
+"Download & Install" = "Download & Install";
+"View Release Notes" = "View Release Notes";
+"View Available Update…" = "View Available Update…";
+"Downloading…" = "Downloading…";
+"Preparing installation…" = "Preparing installation…";
+"Verifying disk image…" = "Verifying disk image…";
+"The release is missing its disk image or checksum." = "The release is missing its disk image or checksum.";
+"Move Furin to a writable Applications folder to install updates." = "Move Furin to a writable Applications folder to install updates.";
+"The release asset could not be downloaded." = "The release asset could not be downloaded.";
+"The disk image does not match its release checksum." = "The disk image does not match its release checksum.";
+"The disk image could not be mounted." = "The disk image could not be mounted.";
+"The update contains an unexpected app or version." = "The update contains an unexpected app or version.";
+"The app failed code signature verification." = "The app failed code signature verification.";
+"The new app could not be staged for installation." = "The new app could not be staged for installation.";
+"The update volume could not be ejected." = "The update volume could not be ejected.";
+"The replacement helper could not be started." = "The replacement helper could not be started.";
+"Updating background components…" = "Updating background components…";
+"Background components are up to date." = "Background components are up to date.";
+"Open Settings → Background services and choose Reinstall & Enable." = "Open Settings → Background services and choose Reinstall & Enable.";
+"The daemon did not report the app version." = "The daemon did not report the app version.";
+"The update could not be installed. The previous app has been restored." = "The update could not be installed. The previous app has been restored.";
+"Furin is on a read-only volume. Move it to Applications to install updates." = "Furin is on a read-only volume. Move it to Applications to install updates.";

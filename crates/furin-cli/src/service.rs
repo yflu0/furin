@@ -104,7 +104,7 @@ async fn manage_one(
             "existing LaunchAgent configuration differs at {}",
             path.display()
         );
-        if matches!(action, Service::Install) {
+        if matches!(action, Service::Install | Service::Reinstall) {
             let mut updated = plist.clone();
             let env = updated
                 .as_dictionary_mut()
@@ -125,8 +125,27 @@ async fn manage_one(
             let path_value = std::env::join_paths(dirs)?
                 .into_string()
                 .map_err(|_| anyhow::anyhow!("invalid PATH"))?;
-            if env.get("PATH").and_then(Plist::as_string) != Some(&path_value) {
-                env.insert("PATH".into(), path_value.into());
+            env.insert("PATH".into(), path_value.into());
+            let reinstall = matches!(action, Service::Reinstall);
+            if reinstall {
+                let executable = if role == "sense" {
+                    helper(home)?
+                } else {
+                    furin_cli::bundle::daemon_executable()?
+                };
+                let args = updated
+                    .as_dictionary_mut()
+                    .unwrap()
+                    .get_mut("ProgramArguments")
+                    .unwrap()
+                    .as_array_mut()
+                    .unwrap();
+                args[0] = executable
+                    .to_str()
+                    .context("invalid executable path")?
+                    .into();
+            }
+            if updated != plist || reinstall {
                 let mut replacement = Vec::new();
                 updated.to_writer_xml(&mut replacement)?;
                 if loaded {
@@ -200,7 +219,7 @@ async fn manage_one(
             }
             Ok(json!({"label":name,"path":path,"installed":false}))
         }
-        Service::Install => {
+        Service::Install | Service::Reinstall => {
             if loaded && !reload {
                 ensure!(
                     path.is_file(),

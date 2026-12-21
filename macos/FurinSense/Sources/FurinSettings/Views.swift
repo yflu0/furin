@@ -371,7 +371,7 @@ struct SettingsWindow: View {
       HStack(spacing: 8) {
         Text(t("Services keep running after you quit Furin.")).font(.caption).foregroundStyle(.secondary)
         Spacer()
-        Button(t(agents?.installed == true ? "Reinstall & Enable" : "Install & Enable")) { model.perform(["service","install"],success:"Background services enabled.") }
+        Button(t(agents?.installed == true ? "Reinstall & Enable" : "Install & Enable")) { model.enableServices() }
         Button(t("Disable & Uninstall")) { model.perform(["service","uninstall"],success:"Background services removed.") }
       }.frame(minHeight: 48)
     }.disabled(model.working)

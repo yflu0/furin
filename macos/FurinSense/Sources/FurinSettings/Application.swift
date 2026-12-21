@@ -30,6 +30,15 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     }
     model.$language.sink { [weak self] _ in Task { @MainActor in self?.buildMenus() } }.store(in: &subscriptions)
     model.$snapshot.sink { [weak self] _ in Task { @MainActor in self?.updateHeadline() } }.store(in: &subscriptions)
+    Publishers.CombineLatest(model.$updateState, model.$installPhase)
+      .map(updateMenuTitle).removeDuplicates().sink { [weak self] title in
+        guard let self else { return }
+        item?.menu?.item(withTag: 1)?.title = model.t(title)
+      }.store(in: &subscriptions)
+    if ProcessInfo.processInfo.environment["FURIN_UPDATE_FAILED"] == "1" {
+      model.showUpdateDetails()
+      model.checkForUpdates(afterInstallFailure: true)
+    }
     buildMenus()
     show()
   }
@@ -42,7 +51,7 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     add("Open Furin Settings…", #selector(show), to: menu)
     add("Refresh Status", #selector(refreshStatus), to: menu)
     menu.addItem(.separator())
-    add("Check for Updates…", #selector(checkForUpdates), to: menu)
+    add(updateMenuTitle(model.updateState, model.installPhase), #selector(checkForUpdates), to: menu).tag = 1
     add("Open Logs Folder", #selector(logs), to: menu)
     let quit = add("Quit Furin", #selector(quitApp), to: menu, key: "q")
     quit.toolTip = model.t("Services keep running after you quit Furin.")
@@ -66,6 +75,7 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
   @objc private func checkForUpdates() {
     model.showUpdateDetails()
     show()
+    if case .available = model.updateState { return }
     model.checkForUpdates()
   }
   @discardableResult private func add(_ title: String, _ action: Selector, to menu: NSMenu, key: String = "") -> NSMenuItem {
@@ -74,7 +84,19 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     return row
   }
   private func updateHeadline() { headline.title = model.menuStatus }
-  func menuWillOpen(_ menu: NSMenu) { Task { await model.refresh(); updateHeadline() } }
+  private func updateMenuTitle(_ state: UpdateState, _ phase: InstallPhase) -> String {
+    switch phase {
+    case .downloading: return "Downloading…"
+    case .verifying: return "Verifying disk image…"
+    case .preparing: return "Preparing installation…"
+    default:
+      if case .available = state { return "View Available Update…" }
+      return state == .checking ? "Checking…" : "Check for Updates…"
+    }
+  }
+  func menuWillOpen(_ menu: NSMenu) {
+    Task { await model.refresh(); updateHeadline() }
+  }
   @objc private func refreshStatus() { Task { await model.refreshPermissions(); updateHeadline() } }
   @objc private func logs() { if !model.showData() { show() } }
   @objc private func quitApp() { NSApp.terminate(nil) }
@@ -121,7 +143,8 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     }
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    model.cleanup == .running ? .terminateCancel : .terminateNow
+    if model.cleanup == .running { return .terminateCancel }
+    return model.finishInstallBeforeQuitting() ? .terminateLater : .terminateNow
   }
   func applicationWillTerminate(_ notification: Notification) {
     model.clearPreferences()

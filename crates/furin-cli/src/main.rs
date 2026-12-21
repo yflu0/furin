@@ -119,6 +119,8 @@ enum Service {
     /// Refresh a running sense helper after changing screen capture permission.
     RefreshPermissions,
     Install,
+    /// Reload the agents using the executables in this installation.
+    Reinstall,
     Uninstall,
     Status,
 }
