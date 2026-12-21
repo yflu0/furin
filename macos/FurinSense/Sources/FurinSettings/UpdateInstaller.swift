@@ -196,7 +196,7 @@ enum UpdateInstaller {
       try fm.copyItem(at: helperURL, to: helper)
       let process = Process()
       process.executableURL = URL(fileURLWithPath: "/bin/sh")
-      process.arguments = [helper.path, String(ProcessInfo.processInfo.processIdentifier), target.path, copy.path]
+      process.arguments = [helper.path, String(ProcessInfo.processInfo.processIdentifier), target.path, copy.path, "/usr/bin/open"]
       process.standardInput = FileHandle.nullDevice
       process.standardOutput = FileHandle.nullDevice
       process.standardError = FileHandle.nullDevice

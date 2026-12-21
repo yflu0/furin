@@ -15,7 +15,6 @@ private func temporaryDirectory() throws -> URL {
   process.executableURL = URL(fileURLWithPath: executable)
   process.arguments = arguments
   process.standardOutput = FileHandle.nullDevice
-  process.standardError = FileHandle.nullDevice
   try process.run()
   process.waitUntilExit()
   return process.terminationStatus
@@ -57,7 +56,6 @@ private func temporaryDirectory() throws -> URL {
   #expect(UpdateInstaller.locationFailure(app) == .location)
 }
 
-// A valid, windowless fixture allows the production helper to use LaunchServices.
 private func fixtureApp(at app: URL, version: String) throws {
   let macOS = app.appendingPathComponent("Contents/MacOS")
   try fm.createDirectory(at: macOS, withIntermediateDirectories: true)
@@ -79,9 +77,24 @@ private func fixtureApp(at app: URL, version: String) throws {
   try fm.createDirectory(at: stage, withIntermediateDirectories: false)
   try fixtureApp(at: target, version: "1.0.0")
   if withCandidate { try fixtureApp(at: candidate, version: "1.1.0") }
+  // Record the relaunch request without requiring a GUI login on the build host.
+  let launcher = dir.appendingPathComponent("record-open")
+  try """
+    #!/bin/sh
+    printf '%s\\n' "$@" > "$0.args"
+    """.write(to: launcher, atomically: true, encoding: .utf8)
+  try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: launcher.path)
+  let original = withCandidate ? candidate : target
+  let expectedInode = try #require(fm.attributesOfItem(atPath: original.path)[.systemFileNumber] as? NSNumber)
   let script = try #require(UpdateInstaller.helperURL)
   // The missing candidate forces a rename failure after the old bundle was backed up.
-  try #require(run("/bin/sh", [script.path, "2147483647", target.path, candidate.path]) == 0)
+  let status = try run("/bin/sh", [script.path, "2147483647", target.path, candidate.path, launcher.path])
+  #expect(status == 0)
+  let inode = try fm.attributesOfItem(atPath: target.path)[.systemFileNumber] as? NSNumber
+  #expect(inode == expectedInode)
+  let args = try String(contentsOf: launcher.appendingPathExtension("args"), encoding: .utf8)
+  let expectedArgs = withCandidate ? ["-n", target.path] : ["-n", "--env", "FURIN_UPDATE_FAILED=1", target.path]
+  #expect(args.split(separator: "\n").map(String.init) == expectedArgs)
   let plist = try Data(contentsOf: target.appendingPathComponent("Contents/Info.plist"))
   let info = try PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any]
   #expect(info?["CFBundleShortVersionString"] as? String == (withCandidate ? "1.1.0" : "1.0.0"))
