@@ -3,7 +3,6 @@
 "Settings" = "设置";
 "About" = "关于";
 "Refresh" = "刷新";
-"Run Setup Guide" = "重新打开新手引导";
 "Could not refresh status." = "无法刷新状态。";
 "Daemon" = "守护进程";
 "Offline" = "未运行";

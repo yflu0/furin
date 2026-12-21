@@ -35,8 +35,13 @@ import Testing
   #expect(InterfaceLanguage.system.identifier(preferred: ["zh-Hant-TW"]) == "en")
   #expect(InterfaceLanguage.system.identifier(preferred: ["de-DE"]) == "en")
   #expect(InterfaceLanguage.english.identifier(preferred: ["zh-CN"]) == "en")
-  #expect(InterfaceLanguage.simplifiedChinese.text("Run Setup Guide") == "重新打开新手引导")
-  #expect(InterfaceLanguage.english.text("Run Setup Guide") == "Run Setup Guide")
+}
+
+@Test func aboutGuideRowIsLocalized() {
+  #expect(InterfaceLanguage.simplifiedChinese.text("Setup guide") == "新手引导")
+  #expect(InterfaceLanguage.simplifiedChinese.text("Reopen") == "重新打开")
+  #expect(InterfaceLanguage.english.text("Setup guide") == "Setup guide")
+  #expect(InterfaceLanguage.english.text("Reopen") == "Reopen")
 }
 
 // The GUI delegates parsing to its bundled CLI. Exercise the same JSON response

@@ -39,7 +39,6 @@ struct SettingsWindow: View {
                 Spacer()
                 Button { Task { await refresh(permissions: true) } } label: { Label(t("Refresh"), systemImage: "arrow.clockwise") }
                   .disabled(model.refreshing)
-                Button { model.guideStep = 0 } label: { Label(t("Setup guide"), systemImage: "book") }
               }.padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 22)
               pageContent(width: geometry.size.width)
             }
@@ -248,7 +247,8 @@ struct SettingsWindow: View {
       Text(t("Follow system")).tag(InterfaceLanguage.system)
       Text("简体中文").tag(InterfaceLanguage.simplifiedChinese)
       Text("English").tag(InterfaceLanguage.english)
-    }.pickerStyle(.menu).labelsHidden().frame(width: 150)
+    }.pickerStyle(.menu).labelsHidden()
+      .frame(width: 150, alignment: .trailing)
   }
   private func group<Content: View>(_ name: String, @ViewBuilder content: () -> Content) -> some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -332,7 +332,7 @@ struct SettingsWindow: View {
           state(detected ? "Detected" : "Not detected", detected ? .good : .idle)
           if let skill { integration(skill, kind: "skill") }
           if let server { integration(server, kind: "mcp") }
-        }.frame(maxWidth: 232)
+        }.frame(maxWidth: 232, alignment: .trailing)
       }.padding(.vertical, 13)
       Hairline()
     }
@@ -384,8 +384,7 @@ struct SettingsWindow: View {
         row("Language") { languagePicker }; Hairline()
         row("Show icon in Dock") {
           Toggle(t("Show icon in Dock"), isOn: $model.showInDock).toggleStyle(.switch).labelsHidden()
-        }; Hairline()
-        row("Setup guide") { Button(t("Reopen")) { model.guideStep = 0 } }
+        }
       }
       group("Background services") { services }
       group("Data and CLI") {
@@ -412,6 +411,8 @@ struct SettingsWindow: View {
       VStack(spacing: 0) {
         UpdateDetails(model: model).id("updates")
         Hairline()
+        row("Setup guide") { Button(t("Reopen")) { model.guideStep = 0 } }
+        Hairline()
         row("License") { Text(t("MIT License")).foregroundStyle(.secondary) }
         Hairline()
         row("Repository") { Link("yflu0/furin", destination: URL(string:"https://github.com/yflu0/furin")!) }
@@ -437,7 +438,7 @@ struct SettingsWindow: View {
           case 0:
             appIcon
             Text(t("Let Furin watch locally at zero tokens and wake your session when the state changes."))
-            HStack { Text(t("Language")); languagePicker }
+            row("Language") { languagePicker }
           case 1:
             if !model.cliInstalled || model.agents?.loaded != true || model.agents?.sense.loaded != true {
               Button(t("Set up CLI and services")) {
@@ -453,7 +454,7 @@ struct SettingsWindow: View {
             Button(t("Copy command")) { model.copy("furin doctor") }
           }
           feedback
-        }.frame(maxWidth:.infinity,alignment:.leading).padding(2)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 2)
       }
       Divider()
       HStack {

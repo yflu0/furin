@@ -38,7 +38,6 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     menu.delegate = self
     menu.addItem(headline)
     add("Open Furin Settings…", #selector(show), to: menu)
-    add("Run Setup Guide", #selector(guide), to: menu)
     add("Refresh Status", #selector(refreshStatus), to: menu)
     menu.addItem(.separator())
     add("Check for Updates…", #selector(checkForUpdates), to: menu)
@@ -67,7 +66,6 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     show()
     model.checkForUpdates()
   }
-  @objc private func guide() { model.guideStep = 0; show() }
   @discardableResult private func add(_ title: String, _ action: Selector, to menu: NSMenu, key: String = "") -> NSMenuItem {
     let row = menu.addItem(withTitle: model.t(title), action: action, keyEquivalent: key)
     row.target = self
