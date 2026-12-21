@@ -68,7 +68,7 @@ struct SettingsWindow: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, 28).padding(.bottom, 28)
       }.task(id: model.revealUpdates) {
-        if model.revealUpdates && model.page == .settings {
+        if model.revealUpdates && model.page == .about {
           reader.scrollTo("updates", anchor: .top)
           model.revealUpdates = false
         }
@@ -394,7 +394,6 @@ struct SettingsWindow: View {
         }; Hairline()
         cli
       }
-      group("About & Updates") { UpdateDetails(model: model) }.id("updates")
     }
   }
   private var appIcon: some View {
@@ -408,10 +407,11 @@ struct SettingsWindow: View {
       VStack(spacing: 8) {
         appIcon
         Text("Furin").font(.system(size: 28, weight: .semibold))
-        Text(t("Version") + " " + version).font(.callout).foregroundStyle(.secondary)
         Text(t("Silent until the wind moves.")).foregroundStyle(.secondary)
       }.frame(maxWidth: .infinity).padding(.vertical, 12)
       VStack(spacing: 0) {
+        UpdateDetails(model: model).id("updates")
+        Hairline()
         row("License") { Text(t("MIT License")).foregroundStyle(.secondary) }
         Hairline()
         row("Repository") { Link("yflu0/furin", destination: URL(string:"https://github.com/yflu0/furin")!) }

@@ -8,7 +8,7 @@ struct UpdateDetails: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
-        Text(verbatim: "Furin v" + UpdateChecker.currentVersion)
+        Text(t("Version") + " " + UpdateChecker.currentVersion)
         Spacer()
         if model.updateState == .checking { ProgressView().controlSize(.small) }
         Button(t(actionTitle)) { model.checkForUpdates() }.disabled(model.updateState == .checking)

@@ -80,9 +80,20 @@ private func result(current: String = "0.1.1", tag: String = "v0.1.2", draft: Bo
   #expect(UpdateChecker.result(Data(), status: 200, current: "0.1.1") == .failed(.invalid))
 }
 
+@Test @MainActor func menuRevealsUpdateDetailsOnAboutPage() {
+  let model = SettingsModel()
+  model.page = .settings
+  model.guideStep = 1
+  model.showUpdateDetails()
+  #expect(model.guideStep == nil)
+  #expect(model.page == .about)
+  #expect(model.revealUpdates)
+}
+
 @Test func updateMessagesLoadInBothLanguages() {
   for (key, chinese) in [
-    ("About & Updates", "关于与更新"), ("Check for Updates…", "检查更新…"), ("Checking…", "正在检查…"),
+    ("Version", "版本"), ("Check for Updates…", "检查更新…"), ("Check for Updates", "检查更新"),
+    ("Checking…", "正在检查…"), ("Open Release Page", "打开 Release 页面"), ("Download DMG", "下载 DMG"),
     ("Furin is up to date.", "Furin 已是最新版本。"), ("Furin %@ is available.", "发现新版本 Furin %@。"),
     (UpdateFailure.rateLimit.rawValue, "GitHub 暂时限制了请求，请稍后重试。"), ("Retry", "重试")
   ] {

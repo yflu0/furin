@@ -63,9 +63,7 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
     updateHeadline()
   }
   @objc private func checkForUpdates() {
-    model.guideStep = nil
-    model.page = .settings
-    model.revealUpdates = true
+    model.showUpdateDetails()
     show()
     model.checkForUpdates()
   }

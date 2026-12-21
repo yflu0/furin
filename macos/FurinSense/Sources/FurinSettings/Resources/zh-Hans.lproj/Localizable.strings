@@ -131,7 +131,6 @@
 "Could not refresh permissions." = "未能刷新权限。";
 "If access is already on after an upgrade, remove the old app with −, add this copy with +, then click Refresh." = "覆盖升级后若系统开关已开启，请在系统设置中点 − 移除旧条目，再点 + 添加当前应用，随后点「刷新」。";
 
-"About & Updates" = "关于与更新";
 "Check for Updates…" = "检查更新…";
 "Check for Updates" = "检查更新";
 "Checking…" = "正在检查…";

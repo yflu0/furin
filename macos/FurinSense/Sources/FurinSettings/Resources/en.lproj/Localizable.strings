@@ -131,7 +131,6 @@
 "Could not refresh permissions." = "Could not refresh permissions.";
 "If access is already on after an upgrade, remove the old app with −, add this copy with +, then click Refresh." = "If access is already on after an upgrade, remove the old app with −, add this copy with +, then click Refresh.";
 
-"About & Updates" = "About & Updates";
 "Check for Updates…" = "Check for Updates…";
 "Check for Updates" = "Check for Updates";
 "Checking…" = "Checking…";

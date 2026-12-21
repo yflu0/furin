@@ -126,6 +126,12 @@ final class SettingsModel: ObservableObject {
   @Published private(set) var updateState: UpdateState = .idle
   @Published var revealUpdates = false
 
+  func showUpdateDetails() {
+    guideStep = nil
+    page = .about
+    revealUpdates = true
+  }
+
   func checkForUpdates() {
     guard updateState != .checking else { return }
     updateState = .checking
