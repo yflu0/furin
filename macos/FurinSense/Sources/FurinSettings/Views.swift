@@ -316,7 +316,7 @@ struct SettingsWindow: View {
       let server = model.servers[brand.rawValue]
       let detected = skill?.detected == true || server?.detected == true
       HStack(alignment: .center, spacing: 12) {
-        brand.icon
+        AgentIcon(brand: brand)
         VStack(alignment: .leading, spacing: 5) {
           Text(t(brand.title)).font(.headline)
           if brand == .pi { Text(t("Pi uses the Skill and CLI.")).font(.caption).foregroundStyle(.secondary) }
@@ -464,30 +464,5 @@ struct SettingsWindow: View {
         }.keyboardShortcut(.defaultAction)
       }
     }.padding(.horizontal, 36).padding(.top, 44).padding(.bottom, 28).disabled(model.working)
-  }
-}
-private enum AgentBrand: String, CaseIterable {
-  case claude, codex, agy, pi, omp, opencode, cursor, other
-  var title: String {
-    switch self {
-    case .claude: "Claude Code"
-    case .codex: "Codex"
-    case .agy: "Antigravity"
-    case .pi: "Pi"
-    case .omp: "Oh My Pi"
-    case .opencode: "OpenCode"
-    case .cursor: "Cursor"
-    case .other: "Other Agents"
-    }
-  }
-  var icon: some View {
-    Group {
-      if let url = Bundle.main.url(forResource: rawValue, withExtension: "png", subdirectory: "agent-icons"),
-         let image = NSImage(contentsOf: url) {
-        Image(nsImage: image).resizable()
-      } else {
-        Image(systemName: "terminal").resizable().scaledToFit()
-      }
-    }.frame(width: 32, height: 32).accessibilityHidden(true)
   }
 }

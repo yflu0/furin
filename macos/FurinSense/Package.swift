@@ -33,7 +33,7 @@ let package = Package(
         .library(name: "FurinSettings", type: .dynamic, targets: ["FurinSettings"])
     ],
     targets: [
-        .target(name: "FurinSettings", resources: [.process("Resources")]),
+        .target(name: "FurinSettings", resources: [.process("Resources"), .copy("AgentIcons")]),
         .testTarget(name: "FurinSettingsTests", dependencies: ["FurinSettings"], swiftSettings: testSettings),
         .executableTarget(name: "FurinSense"),
         .testTarget(name: "FurinSenseTests", dependencies: ["FurinSense"], swiftSettings: testSettings)

@@ -44,25 +44,17 @@ function call(method, params = {}, sessionId) {
 
 const timeout = setTimeout(() => chrome.kill("SIGKILL"), 90000);
 try {
-  for (const [page, width, height, output, source] of [
+  for (const [page, width, height, output] of [
     ["icon-render", 512, 512, "icon-1024"], ["arch-render", 1200, 540, "architecture"],
     ["banner", 1280, 380], ["banner-dark", 1280, 380], ["banner-zh", 1280, 380],
     ["social-preview", 1280, 640], ["dmg-background", 660, 400],
-    ...["claude", "codex", "agy", "pi", "omp", "opencode", "cursor", "other"].map(id => [
-      id, 32, 32, "agent-" + id, resolve("mac/agent-icons", id + ".svg"),
-    ]),
   ]) {
     const { targetId } = await call("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await call("Target.attachToTarget", { targetId, flatten: true });
     const send = (method, params) => call(method, params, sessionId);
     await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
     await send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });
-    let url = pathToFileURL(resolve("docs/assets/src", page + ".html")).href;
-    if (source) {
-      const document = join(work, "agent-" + page + ".html");
-      await writeFile(document, '<!doctype html><body style="margin:0"><img width="32" height="32" src="' + pathToFileURL(source).href + '">');
-      url = pathToFileURL(document).href;
-    }
+    const url = pathToFileURL(resolve("docs/assets/src", page + ".html")).href;
     await send("Page.navigate", { url });
     // Wait for the new document, its fonts and every referenced SVG before sampling.
     while (true) {

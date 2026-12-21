@@ -20,8 +20,3 @@ for file in "$work/Furin.iconset/"*.png; do test -s "$work/check.iconset/${file#
 cp "$work/icon-1024.png" "$work/Furin.icns" mac/
 cp "$work"/banner*.png "$work/social-preview.png" "$work/architecture.png" docs/assets/
 cp "$work/dmg-background.png" packaging/
-mkdir -p mac/agent-icons-png
-for file in "$work"/agent-*.png; do
-  name=${file##*/agent-}
-  cp "$file" "mac/agent-icons-png/$name"
-done
