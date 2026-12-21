@@ -101,12 +101,13 @@ pub async fn host(root: &Path) -> Result<()> {
     let _ = fs::remove_file(path);
     result
 }
+pub fn manifest_path(home: &Path) -> PathBuf {
+    home.join("Library/Application Support/Google/Chrome/NativeMessagingHosts/sh.furin.bridge.json")
+}
 pub fn manifest() -> Result<PathBuf> {
-    Ok(
-        PathBuf::from(std::env::var_os("HOME").context("missing HOME")?).join(
-            "Library/Application Support/Google/Chrome/NativeMessagingHosts/sh.furin.bridge.json",
-        ),
-    )
+    Ok(manifest_path(Path::new(
+        &std::env::var_os("HOME").context("missing HOME")?,
+    )))
 }
 fn quote(path: &Path) -> Result<String> {
     Ok(format!(
@@ -128,6 +129,21 @@ fn atomic(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     fs::rename(tmp, path)?;
     Ok(())
 }
+pub(super) const ASSETS: [(&str, &[u8]); 3] = [
+    (
+        "manifest.json",
+        include_bytes!("../../../extension/chrome/manifest.json").as_slice(),
+    ),
+    (
+        "background.js",
+        include_bytes!("../../../extension/chrome/background.js").as_slice(),
+    ),
+    (
+        "reader.js",
+        include_bytes!("../../../extension/chrome/reader.js").as_slice(),
+    ),
+];
+
 pub fn install(root: &Path, id: Option<&str>, dir: Option<&Path>) -> Result<Value> {
     if let Some(id) = id {
         ensure!(
@@ -151,22 +167,8 @@ pub fn install(root: &Path, id: Option<&str>, dir: Option<&Path>) -> Result<Valu
         Some(bundle) => bundle.extension.clone(),
         None => root.join("chrome"),
     };
-    let assets = [
-        (
-            "manifest.json",
-            include_bytes!("../../../extension/chrome/manifest.json").as_slice(),
-        ),
-        (
-            "background.js",
-            include_bytes!("../../../extension/chrome/background.js").as_slice(),
-        ),
-        (
-            "reader.js",
-            include_bytes!("../../../extension/chrome/reader.js").as_slice(),
-        ),
-    ];
 
-    for (name, data) in assets {
+    for (name, data) in ASSETS {
         if bundled.is_some() {
             ensure!(
                 fs::read(extension.join(name))? == data,
@@ -178,7 +180,7 @@ pub fn install(root: &Path, id: Option<&str>, dir: Option<&Path>) -> Result<Valu
     }
     let Some(id) = id else {
         if bundled.is_none() {
-            for (name, data) in assets {
+            for (name, data) in ASSETS {
                 crate::install::owned_file(&extension.join(name), data, false)?;
             }
         }
@@ -197,7 +199,7 @@ pub fn install(root: &Path, id: Option<&str>, dir: Option<&Path>) -> Result<Valu
         None => atomic(&shim, script.as_bytes(), 0o700)?,
     }
     if bundled.is_none() {
-        for (name, data) in assets {
+        for (name, data) in ASSETS {
             crate::install::owned_file(&extension.join(name), data, false)?;
         }
     }

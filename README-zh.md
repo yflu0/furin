@@ -52,6 +52,8 @@ scripts/build-dmg.sh
 
 应用与镜像在 `dist/` 中。构建直接使用已提交的视觉素材；重新渲染需要本机 Chrome 和 Node.js 20 或以上版本。默认使用 ad-hoc 本地签名。发布者可通过 `CODESIGN_IDENTITY` 指定 Developer ID 身份，并在发布前完成公证。
 
+卸载前可在**设置 → 卸载与清理**中清理。终端使用 `furin cleanup --dry-run` 预览同一份清单，使用 `furin cleanup --yes` 执行。添加 `--json` 可查看逐项结果，退出码 3 表示有项目失败。完成后退出 Furin，将应用拖入废纸篓。如已安装 Chrome 扩展，可在浏览器中移除。
+
 ## CLI 快速上手
 
 在仓库内执行单次采样，或等待一个文件出现。

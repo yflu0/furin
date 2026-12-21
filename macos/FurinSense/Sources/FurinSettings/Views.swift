@@ -50,6 +50,9 @@ struct SettingsWindow: View {
     .buttonStyle(QuietButton())
     .environment(\.locale, Locale(identifier: model.language.identifier()))
     .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .sheet(isPresented: Binding(get: { model.cleanup != .idle }, set: { if !$0 { model.cancelCleanup() } })) {
+      CleanupSheet(model: model)
+    }
     .task(id: model.page) { await refresh() }
     .task(id: model.guideStep) { if model.guideStep != nil { await refresh() } }
   }
@@ -392,6 +395,12 @@ struct SettingsWindow: View {
           Button(t("Open in Finder")) { model.showData() }
         }; Hairline()
         cli
+      }
+      group("Uninstall & Cleanup") {
+        row("Remove Furin data before uninstalling.") {
+          Button(t("Clean Up All Data…"), role: .destructive) { model.requestCleanup() }
+            .buttonStyle(.borderedProminent).tint(.red).disabled(model.working)
+        }
       }
     }
   }

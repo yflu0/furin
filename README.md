@@ -52,6 +52,8 @@ scripts/build-dmg.sh
 
 The outputs are in `dist/`. Local builds default to ad-hoc signing. A distributor can set `CODESIGN_IDENTITY` for a Developer ID build and notarize the final artifact before publication.
 
+Before uninstalling, open **Settings → Uninstall & Cleanup**. From a terminal, preview the same inventory with `furin cleanup --dry-run` and apply it with `furin cleanup --yes`. Add `--json` for per-item results. Exit code 3 indicates a failure. After cleanup, quit Furin, move the app to the Trash and remove the Chrome extension in the browser if installed.
+
 ## CLI quick start
 
 Try an immediate probe and a bounded inline wait from the checkout.

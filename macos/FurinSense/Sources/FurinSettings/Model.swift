@@ -88,6 +88,9 @@ enum LocalCLI {
       let data = try output.fileHandleForReading.readToEnd() ?? Data()
       process.waitUntilExit()
       if process.terminationStatus != 0 {
+        if args == ["cleanup", "--yes"], let report = try? decode(CleanupReport.self, data), report.failed > 0 {
+          return data
+        }
         struct Failure: Decodable { let error: String }
         let message = (try? decode(Failure.self, data))?.error ?? "Command failed (exit \(process.terminationStatus))."
         throw CommandFailure(message: message)
@@ -112,17 +115,59 @@ enum SectionPage: String, CaseIterable, Identifiable {
 
 @MainActor
 final class SettingsModel: ObservableObject {
-  private let defaults = UserDefaults.standard
-  @Published var language = InterfaceLanguage(rawValue: UserDefaults.standard.string(forKey: "language") ?? "") ?? .system {
-    didSet { defaults.set(language.rawValue, forKey: "language") }
+  private let defaults: UserDefaults
+  init(defaults: UserDefaults = .standard) {
+    self.defaults = defaults
+    language = InterfaceLanguage(rawValue: defaults.string(forKey: "language") ?? "") ?? .system
+    showInDock = defaults.object(forKey: "showInDock") as? Bool ?? true
+    guideStep = defaults.bool(forKey: "hasCompletedOnboarding") ? nil : 0
   }
-  @Published var showInDock = UserDefaults.standard.object(forKey: "showInDock") as? Bool ?? true {
+  @Published private(set) var cleanup: CleanupPhase = .idle
+  private(set) var erasedPreferences = false
+
+  func requestCleanup() {
+    guard !working, cleanup == .idle else { return }
+    cleanup = .confirm
+  }
+
+  func cancelCleanup() {
+    if cleanup == .confirm { cleanup = .idle }
+  }
+
+  func executeCleanup(run: ([String]) async throws -> Data = LocalCLI.run) async {
+    switch cleanup {
+    case .confirm, .failed: break
+    case .finished(let report) where report.failed > 0: break
+    default: return
+    }
+    cleanup = .running
+    do {
+      let report = try decode(CleanupReport.self, await run(["cleanup", "--yes"]))
+      erasedPreferences = true
+      clearPreferences()
+      cleanup = .finished(report)
+    } catch {
+      cleanup = .failed(error.localizedDescription)
+    }
+  }
+
+  func clearPreferences() {
+    guard erasedPreferences else { return }
+    defaults.removePersistentDomain(forName: "sh.furin.app")
+    defaults.synchronize()
+  }
+
+  @Published var language: InterfaceLanguage {
+    didSet { if !erasedPreferences { defaults.set(language.rawValue, forKey: "language") } }
+  }
+  @Published var showInDock: Bool {
     didSet {
+      guard !erasedPreferences else { return }
       defaults.set(showInDock, forKey: "showInDock")
       NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
     }
   }
-  @Published var guideStep: Int? = UserDefaults.standard.bool(forKey: "hasCompletedOnboarding") ? nil : 0
+  @Published var guideStep: Int?
   @Published private(set) var updateState: UpdateState = .idle
   @Published var revealUpdates = false
 
@@ -140,6 +185,7 @@ final class SettingsModel: ObservableObject {
 
   @Published var cliInstalled = false
   func finishGuide() {
+    guard !erasedPreferences else { return }
     defaults.set(true, forKey: "hasCompletedOnboarding")
     guideStep = nil
   }
@@ -177,7 +223,7 @@ final class SettingsModel: ObservableObject {
   }
 
   func refresh() async {
-    guard !refreshing else { return }
+    guard !cleanup.locksSettings, !refreshing else { return }
     let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
     let link = URL(fileURLWithPath: home).appendingPathComponent(".local/bin/furin")
     cliInstalled = (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil &&
@@ -198,11 +244,11 @@ final class SettingsModel: ObservableObject {
   private var lastPermissionRefresh: ContinuousClock.Instant?
   private var renewingPermissions = false
   func refreshPermissions() async {
-    guard !renewingPermissions else { return }
+    guard !cleanup.locksSettings, !renewingPermissions else { return }
     renewingPermissions = true
     defer { renewingPermissions = false }
     await refresh()
-    guard snapshot?.sense?.screenRecording == false else { return }
+    guard !cleanup.locksSettings, snapshot?.sense?.screenRecording == false else { return }
     let now = ContinuousClock.now
     if let lastPermissionRefresh, now - lastPermissionRefresh < .seconds(10) { return }
     lastPermissionRefresh = now
@@ -216,6 +262,7 @@ final class SettingsModel: ObservableObject {
   }
 
   func refreshServices() async {
+    guard !cleanup.locksSettings else { return }
     do {
       agents = try decode(AgentState.self, await LocalCLI.run(["service", "status"]))
       serviceError = nil
@@ -235,7 +282,7 @@ final class SettingsModel: ObservableObject {
     } catch { integrationError = error.localizedDescription }
   }
   func perform(_ args: [String], first: [String]? = nil, success: String, copyJSON: Bool = false) {
-    guard !working else { return }
+    guard !cleanup.locksSettings, !working else { return }
     working = true
     feedback = nil
     failureDetails = nil

@@ -1,4 +1,5 @@
 mod bridge;
+mod cleanup;
 use furin_cli::daemon;
 mod install;
 mod service;
@@ -72,6 +73,15 @@ enum Command {
     },
     Logs {
         id: String,
+    },
+    /// Preview or execute per-user cleanup before removing Furin.app.
+    Cleanup {
+        /// List changes without writing anything (the default).
+        #[arg(long, conflicts_with = "yes")]
+        dry_run: bool,
+        /// Apply the cleanup.
+        #[arg(long)]
+        yes: bool,
     },
     /// Remove finished jobs with no outstanding deliveries.
     Purge,
@@ -483,6 +493,7 @@ async fn execute(cmd: Command) -> Result<(Value, u8)> {
     };
     ensure!(root.is_absolute(), "expected absolute state directory");
     match cmd {
+        Command::Cleanup { yes, .. } => return cleanup::run(&root, !yes).await,
         Command::Cli {
             action: CliAction::Install,
         } => return Ok((install::cli_link()?, 0)),

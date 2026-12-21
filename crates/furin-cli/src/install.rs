@@ -160,6 +160,11 @@ pub fn update(
         }
         temp.write_all(&new)?;
         temp.as_file().sync_all()?;
+        ensure!(
+            existing(path)? == old,
+            "configuration changed concurrently at {}",
+            path.display()
+        );
         temp.persist(path)?;
     }
     Ok(json!({"path":path,"changed":changed,"dry_run":dry}))
@@ -177,7 +182,7 @@ pub fn owned_file(path: &Path, bytes: &[u8], dry: bool) -> Result<Value> {
 }
 
 impl SkillTarget {
-    const CLIENTS: [Self; 8] = [
+    pub(super) const CLIENTS: [Self; 8] = [
         Self::Claude,
         Self::Codex,
         Self::Agy,
@@ -187,7 +192,7 @@ impl SkillTarget {
         Self::Cursor,
         Self::Other,
     ];
-    fn root(self, h: &Path) -> PathBuf {
+    pub(super) fn root(self, h: &Path) -> PathBuf {
         match self {
             Self::Claude => h.join(".claude"),
             Self::Codex => codex_home(h),
@@ -319,8 +324,16 @@ pub fn skill(action: SkillAction) -> Result<Value> {
         let mut changed = false;
         let state = if op == Action::Status {
             skill_state(&dir).unwrap_or("conflict")
+        } else if op == Action::Uninstall {
+            let before = skill_state(&dir)?;
+            changed = remove_skill(&dir, opts.dry_run)?;
+            if opts.dry_run {
+                before
+            } else {
+                skill_state(&dir)?
+            }
         } else {
-            if op == Action::Install && !opts.dry_run {
+            if !opts.dry_run {
                 fs::create_dir_all(&root)?;
             }
             let _lock = if root.exists() && !opts.dry_run {
@@ -334,23 +347,11 @@ pub fn skill(action: SkillAction) -> Result<Value> {
                 "existing contents differ at {}",
                 path.display()
             );
-            if op == Action::Install {
-                changed = update(&path, opts.dry_run, |old| {
-                    ensure!(old.is_none_or(owned_skill), "existing skill differs");
-                    Ok(SKILL.as_bytes().to_vec())
-                })?["changed"]
-                    == true;
-            } else if !opts.dry_run {
-                if state == "connected" {
-                    fs::remove_file(&path)?;
-                }
-                if dir.exists() && fs::read_dir(&dir)?.next().is_none() {
-                    fs::remove_dir(&dir)?;
-                }
-                changed = state == "connected";
-            } else {
-                changed = state == "connected";
-            }
+            changed = update(&path, opts.dry_run, |old| {
+                ensure!(old.is_none_or(owned_skill), "existing skill differs");
+                Ok(SKILL.as_bytes().to_vec())
+            })?["changed"]
+                == true;
             if opts.dry_run {
                 state
             } else {
@@ -362,8 +363,34 @@ pub fn skill(action: SkillAction) -> Result<Value> {
     Ok(json!({"files":files}))
 }
 
+pub(super) fn remove_skill(directory: &Path, dry: bool) -> Result<bool> {
+    let root = directory.parent().context("missing skill root")?;
+    if !root.try_exists()? {
+        return Ok(false);
+    }
+    let _guard = (!dry).then(|| lock_dir(root)).transpose()?;
+    let state = skill_state(directory)?;
+    ensure!(state != "conflict", "existing skill differs");
+    let installed = state == "connected";
+    if installed && !dry {
+        fs::remove_file(directory.join("SKILL.md"))?;
+    }
+    let empty = directory.try_exists()? && fs::read_dir(directory)?.next().is_none();
+    if empty && !dry {
+        fs::remove_dir(directory)?;
+    }
+    Ok(installed || empty)
+}
+
 impl McpTarget {
-    const CLIENTS: [Self; 8] = [
+    fn server_key(self) -> &'static str {
+        if self == Self::Opencode {
+            "mcp"
+        } else {
+            "mcpServers"
+        }
+    }
+    pub(super) const CLIENTS: [Self; 8] = [
         Self::Claude,
         Self::Codex,
         Self::Agy,
@@ -386,6 +413,19 @@ impl McpTarget {
             Self::Json => return None,
         })
     }
+    fn opencode_paths(h: &Path) -> [PathBuf; 2] {
+        let dir = SkillTarget::Opencode.root(h);
+        [dir.join("opencode.jsonc"), dir.join("opencode.json")]
+    }
+    pub(super) fn config_paths(self, h: &Path) -> Vec<PathBuf> {
+        if matches!(self, Self::Other | Self::Pi) {
+            return vec![];
+        }
+        if self == Self::Opencode && std::env::var_os("OPENCODE_CONFIG").is_none() {
+            return Self::opencode_paths(h).into();
+        }
+        vec![self.path(h)]
+    }
     fn path(self, h: &Path) -> PathBuf {
         match self {
             Self::Claude => h.join(".claude.json"),
@@ -397,12 +437,11 @@ impl McpTarget {
                 if let Some(path) = std::env::var_os("OPENCODE_CONFIG") {
                     return PathBuf::from(path);
                 }
-                let dir = config_home(h).join("opencode");
-                let jsonc = dir.join("opencode.jsonc");
+                let [jsonc, json] = Self::opencode_paths(h);
                 if jsonc.exists() {
                     jsonc
                 } else {
-                    dir.join("opencode.json")
+                    json
                 }
             }
             Self::Other | Self::Pi | Self::Json => unreachable!(),
@@ -519,6 +558,123 @@ fn toml_edit_config(
     Ok((state, doc.to_string().into_bytes()))
 }
 
+// Retain every byte outside the selected property and its separator, including
+// comments, large JSON numbers, and formatting in other servers.
+fn remove_json_server(text: &str, key: &str, jsonc: bool) -> Result<Vec<u8>> {
+    use jsonc_parser::{parse_to_ast, tokens::Token, CollectOptions, ParseOptions};
+    let options = ParseOptions {
+        allow_comments: jsonc,
+        allow_trailing_commas: jsonc,
+        allow_loose_object_property_names: false,
+        allow_missing_commas: false,
+        allow_single_quoted_strings: false,
+        allow_hexadecimal_numbers: false,
+        allow_unary_plus_numbers: false,
+        allow_bare_decimal_point_numbers: false,
+        allow_non_finite_numbers: false,
+        allow_extended_string_escapes: false,
+    };
+    let parsed = parse_to_ast(
+        text,
+        &CollectOptions {
+            tokens: true,
+            ..Default::default()
+        },
+        &options,
+    )
+    .map_err(|e| anyhow::anyhow!("invalid JSON configuration at line {}", e.line_display()))?;
+    let object = parsed
+        .value
+        .as_ref()
+        .and_then(|v| v.as_object())
+        .context("expected configuration object")?;
+    let Some(group) = object.get(key) else {
+        return Ok(text.as_bytes().to_vec());
+    };
+    let servers = group
+        .value
+        .as_object()
+        .context("expected MCP server object")?;
+    let Some(entry) = servers.get("furin") else {
+        return Ok(text.as_bytes().to_vec());
+    };
+    ensure!(
+        object
+            .properties
+            .iter()
+            .filter(|p| p.name.as_str() == key)
+            .count()
+            == 1
+            && servers
+                .properties
+                .iter()
+                .filter(|p| p.name.as_str() == "furin")
+                .count()
+                == 1,
+        "ambiguous duplicate server configuration"
+    );
+    let tokens = parsed.tokens.context("missing JSON tokens")?;
+    let end = tokens.partition_point(|t| t.range.start < entry.range.end);
+    let start = tokens.partition_point(|t| t.range.start < entry.range.start);
+    let comma = tokens
+        .get(end)
+        .filter(|t| t.token == Token::Comma)
+        .or_else(|| {
+            start
+                .checked_sub(1)
+                .and_then(|i| tokens.get(i))
+                .filter(|t| t.token == Token::Comma)
+        });
+    let mut out = text.as_bytes().to_vec();
+    out.drain(entry.range.start..entry.range.end);
+    if let Some(comma) = comma {
+        let index = if comma.range.start < entry.range.start {
+            comma.range.start
+        } else {
+            comma.range.start - (entry.range.end - entry.range.start)
+        };
+        out.remove(index);
+    }
+    Ok(out)
+}
+
+/// Cleanup removes the named server even when the app was moved or upgraded.
+pub(super) fn remove_server(client: McpTarget, path: &Path, dry: bool) -> Result<bool> {
+    if !path.try_exists()? {
+        return Ok(false);
+    }
+    let result = update(path, dry, |old| {
+        let bytes = old.context("configuration disappeared")?;
+        let text = std::str::from_utf8(bytes)?;
+        if text.trim().is_empty() {
+            return Ok(bytes.to_vec());
+        }
+        if client == McpTarget::Codex {
+            let mut doc = text
+                .parse::<DocumentMut>()
+                .map_err(|_| anyhow::anyhow!("invalid TOML configuration"))?;
+            if let Some(table) = doc.get_mut("mcp_servers") {
+                if table
+                    .as_table_like_mut()
+                    .context("expected mcp_servers table")?
+                    .remove("furin")
+                    .is_some()
+                {
+                    return Ok(doc.to_string().into_bytes());
+                }
+            }
+        } else {
+            return remove_json_server(
+                text,
+                client.server_key(),
+                path.extension().is_some_and(|e| e == "jsonc"),
+            );
+        }
+        Ok(bytes.to_vec())
+    })?;
+    Ok(result["changed"] == true)
+}
+
 pub fn mcp(action: McpAction) -> Result<Value> {
     let (op, opts) = match action {
         McpAction::Install(o) => (Action::Install, o),
@@ -552,13 +708,11 @@ pub fn mcp(action: McpAction) -> Result<Value> {
             continue;
         }
         let path = opts.config.clone().unwrap_or_else(|| client.path(&h));
-        let (key, entry) = if client == McpTarget::Opencode {
-            (
-                "mcp",
-                json!({"type":"local","command":[command,"mcp"],"enabled":true}),
-            )
+        let key = client.server_key();
+        let entry = if client == McpTarget::Opencode {
+            json!({"type":"local","command":[command,"mcp"],"enabled":true})
         } else {
-            ("mcpServers", standard.clone())
+            standard.clone()
         };
         let edit = |old: Option<&[u8]>, op| {
             if client == McpTarget::Codex {

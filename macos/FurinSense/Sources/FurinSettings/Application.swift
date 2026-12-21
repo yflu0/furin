@@ -7,6 +7,8 @@ private let reopen = Notification.Name("sh.furin.settings.reopen")
 @MainActor
 private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
   private let model = SettingsModel()
+  private let lockPath: String
+  init(lockPath: String) { self.lockPath = lockPath }
   private var item: NSStatusItem?
   private var window: NSWindow?
   private var polling: Task<Void, Never>?
@@ -118,6 +120,13 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
       Task { await model.refreshPermissions() }
     }
   }
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    model.cleanup == .running ? .terminateCancel : .terminateNow
+  }
+  func applicationWillTerminate(_ notification: Notification) {
+    model.clearPreferences()
+    unlink(lockPath)
+  }
   func windowWillClose(_ notification: Notification) { polling?.cancel() }
   func windowDidMiniaturize(_ notification: Notification) { polling?.cancel() }
   func windowDidDeminiaturize(_ notification: Notification) { startPolling() }
@@ -141,7 +150,7 @@ private final class SettingsApp: NSObject, NSApplicationDelegate, NSWindowDelega
   let app = NSApplication.shared
   let dock = UserDefaults.standard.object(forKey: "showInDock") as? Bool ?? true
   app.setActivationPolicy(dock ? .regular : .accessory)
-  let delegate = SettingsApp()
+  let delegate = SettingsApp(lockPath: path)
   app.delegate = delegate
   withExtendedLifetime(delegate) { app.run() }
 }
